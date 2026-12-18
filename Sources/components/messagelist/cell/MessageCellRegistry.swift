@@ -23,6 +23,12 @@ enum MessageContentKind: Equatable {
 
     case call
 
+    /// chatbotPlugin 自定义消息（AI 机器人回复，含流式分片与占位气泡）
+    case chatbot
+
+    /// TIMStreamElem 流式消息
+    case stream
+
     case custom(String)
 
     case unsupported
@@ -37,13 +43,15 @@ enum MessageContentKind: Equatable {
         case .face: return "MessageCell.face"
         case .merged: return "MessageCell.merged"
         case .call: return "MessageCell.call"
+        case .chatbot: return "MessageCell.chatbot"
+        case .stream: return "MessageCell.stream"
         case .custom(let businessID): return "MessageCell.custom.\(businessID)"
         case .unsupported: return "MessageCell.unsupported"
         }
     }
 
     static var allReuseIdentifiers: [String] {
-        let kinds: [MessageContentKind] = [.text, .image, .video, .audio, .file, .face, .merged, .call, .unsupported]
+        let kinds: [MessageContentKind] = [.text, .image, .video, .audio, .file, .face, .merged, .call, .chatbot, .stream, .unsupported]
         return kinds.map { $0.reuseIdentifier }
     }
 }
@@ -52,7 +60,7 @@ final class MessageCellRegistry {
     static let shared = MessageCellRegistry()
 
     var builtInReuseIdentifiers: [String] {
-        let contentKinds: [MessageContentKind] = [.text, .image, .video, .audio, .file, .face, .merged, .call, .unsupported]
+        let contentKinds: [MessageContentKind] = [.text, .image, .video, .audio, .file, .face, .merged, .call, .chatbot, .stream, .unsupported]
         return contentKinds.map { $0.reuseIdentifier } + [Self.systemTipReuseIdentifier, Self.revokedReuseIdentifier]
     }
 
@@ -93,7 +101,9 @@ final class MessageCellRegistry {
             return .bubble(.face)
         case .merged:
             return .bubble(.merged)
-        case .stream, .none:
+        case .stream:
+            return .bubble(.stream)
+        case .none:
             return .bubble(.unsupported)
         }
     }
@@ -116,18 +126,26 @@ final class MessageCellRegistry {
         customContentViewFactories[businessID] = makeContentView
     }
 
+    private var customSystemTextProviders: [String: (CustomMessagePayload) -> String?] = [:]
+
+    func registerCustomSystemMessage(businessID: String, textProvider: @escaping (CustomMessagePayload) -> String?) {
+        customSystemBusinessIDs.insert(businessID)
+        customSystemTextProviders[businessID] = textProvider
+        CustomMessageSummaryRegistry.shared.register(businessID: businessID, summaryProvider: textProvider)
+    }
+
     func makeCustomContentView(for businessID: String) -> MessageContentView? {
         return customContentViewFactories[businessID]?()
     }
 
     // MARK: - Centered Text (系统提示 / 撤回 居中灰字文案)
 
-    func centeredText(for message: MessageInfo, kind: MessageRenderKind, config: MessageListConfigProtocol) -> String {
+    func centeredText(for message: MessageInfo, kind: MessageRenderKind, config: ChatMessageListConfig) -> String {
         switch kind {
         case .revoked:
-            return MessageListHelper.getMessageAbstract(message)
+            return MessageDisplayHelper.getMessageAbstract(message)
         case .systemTip:
-            guard config.isShowSystemMessage else { return "" }
+            guard config._isShowSystemMessage else { return "" }
             return systemTipText(for: message)
         default:
             return ""
@@ -141,10 +159,10 @@ final class MessageCellRegistry {
     private func systemTipText(for message: MessageInfo) -> String {
         switch message.messagePayload {
         case .tips(let payload):
-            return MessageListHelper.getGroupTipsDisplayString(payload.groupTips)
+            return MessageDisplayHelper.getGroupTipsDisplayString(payload.groupTips)
         case .custom(let payload):
             if let callModel = CallMessageParser.parse(message) {
-                return callModel.displayString(senderShowName: MessageListHelper.senderShowName(of: message))
+                return callModel.displayString(senderShowName: MessageDisplayHelper.senderShowName(of: message))
             }
             return customSystemText(from: payload, message: message)
         default:
@@ -157,6 +175,10 @@ final class MessageCellRegistry {
               let customInfo = ChatUtil.jsonData2Dictionary(jsonData: data) else {
             return ""
         }
+        if let businessID = customInfo["businessID"] as? String,
+           let provider = customSystemTextProviders[businessID] {
+            return provider(payload) ?? ""
+        }
         if customInfo["businessID"] as? String == "group_create" {
             let groupType = customInfo["groupType"] as? String ?? ""
             let isCommunity = groupType.caseInsensitiveCompare("Community") == .orderedSame || (customInfo["cmd"] as? Int ?? 0) == 1
@@ -164,7 +186,7 @@ final class MessageCellRegistry {
             if message.isSentBySelf {
                 return localContent
             }
-            let opUser = MessageListHelper.senderShowName(of: message)
+            let opUser = MessageDisplayHelper.senderShowName(of: message)
             let content = customInfo["content"] as? String ?? ""
             return content.isEmpty ? "\(opUser) \(localContent)" : "\(opUser) \(content)"
         }
@@ -180,6 +202,10 @@ final class MessageCellRegistry {
 
         if let callModel = CallMessageParser.parse(message) {
             return callModel.isGroup ? .systemTip : .bubble(.call)
+        }
+        // chatbotPlugin 协议消息（AI 机器人回复 / 占位气泡 / 控制信令）优先于 businessID 路由
+        if ChatbotMessageProtocol.parse(message) != nil {
+            return .bubble(.chatbot)
         }
         guard let businessID = businessID(from: payload) else {
             return .bubble(.unsupported)

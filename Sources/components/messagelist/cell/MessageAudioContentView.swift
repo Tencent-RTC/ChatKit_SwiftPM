@@ -5,13 +5,13 @@ import SnapKit
 import AtomicXCore
 
 final class MessageAudioContentView: UIView, MessageContentView {
-    private static let horizontalInset = CGFloat(SpacingScheme.iconIconSpacing)
+    private static let horizontalInset = MetricsScheme.chatBubblePaddingH
 
-    private static let verticalInset = CGFloat(SpacingScheme.smallSpacing)
+    private static let verticalInset = MetricsScheme.chatBubblePaddingV
 
-    private static let iconSize: CGFloat = 16
+    private static let iconSize: CGFloat = 22
 
-    private static let contentSpacing = CGFloat(SpacingScheme.iconTextSpacing)
+    private static let contentSpacing: CGFloat = 6
 
     private static let maxDurationSeconds: Int = 60
 
@@ -32,6 +32,8 @@ final class MessageAudioContentView: UIView, MessageContentView {
     private var isSelf = false
 
     private weak var messageListStore: MessageListStore?
+    private weak var audioPlaybackScope: ChatAudioPlaybackScope?
+    private var bindingGeneration = 0
 
     private var playingCancellable: AnyCancellable?
 
@@ -69,9 +71,13 @@ final class MessageAudioContentView: UIView, MessageContentView {
     // MARK: - MessageContentView
 
     func bind(message: MessageInfo, context: MessageContentContext) {
+        if self.message?.msgID != message.msgID || audioPlaybackScope !== context.audioPlaybackScope {
+            bindingGeneration += 1
+        }
         self.message = message
         self.isSelf = context.isSelf
         self.messageListStore = context.messageListStore
+        self.audioPlaybackScope = context.audioPlaybackScope
 
         let duration = Self.audioDuration(from: message)
         durationLabel.text = Self.formatDuration(duration)
@@ -111,7 +117,7 @@ final class MessageAudioContentView: UIView, MessageContentView {
         contentStack.axis = .horizontal
         contentStack.alignment = .center
         contentStack.spacing = Self.contentSpacing
-        durationLabel.font = FontScheme.caption1Regular
+        durationLabel.font = FontScheme.fontBody
         durationLabel.numberOfLines = Self.durationMaxLines
     }
 
@@ -139,6 +145,17 @@ final class MessageAudioContentView: UIView, MessageContentView {
     private func applyAlignment(isSelf: Bool) {
         contentStackLeading?.deactivate()
         contentStackTrailing?.deactivate()
+        // WeChat: own voice shows "duration + icon" with the icon facing left; the other side is mirrored.
+        contentStack.removeArrangedSubview(voiceIconView)
+        contentStack.removeArrangedSubview(durationLabel)
+        if isSelf {
+            contentStack.addArrangedSubview(durationLabel)
+            contentStack.addArrangedSubview(voiceIconView)
+        } else {
+            contentStack.addArrangedSubview(voiceIconView)
+            contentStack.addArrangedSubview(durationLabel)
+        }
+        voiceIconView.isMirrored = isSelf
         if isSelf {
             contentStackTrailing = contentStack.snp.prepareConstraints { make in
                 make.trailing.equalTo(bubbleView).offset(-Self.horizontalInset)
@@ -154,8 +171,8 @@ final class MessageAudioContentView: UIView, MessageContentView {
 
     private func updatePlaybackVisualState() {
         guard let message = message else { return }
-        let isCurrent = currentPlayingMsgID == message.msgID
-        let isPlaying = isCurrent && ChatAudioPlaybackCoordinator.shared.isPlaying(msgID: message.msgID)
+        let isPlaying = ChatAudioPlaybackCoordinator.shared.isPlaying(msgID: message.msgID, scope: audioPlaybackScope)
+        let isCurrent = isPlaying
         if isPlaying {
             voiceIconView.startAnimating()
         } else {
@@ -167,44 +184,50 @@ final class MessageAudioContentView: UIView, MessageContentView {
     }
 
     @objc private func handleTap() {
-        guard let message = message else { return }
-        guard case .audio(let payload) = message.messagePayload else { return }
+        guard let message = message, window != nil,
+              message.status != .revoked, message.status != .deleted, message.status != .violation,
+              case .audio(let payload) = message.messagePayload,
+              let request = ChatAudioPlaybackCoordinator.shared.beginRequest(scope: audioPlaybackScope) else { return }
 
         if let path = payload.audioPath,
            !path.isEmpty,
            FileManager.default.fileExists(atPath: path) {
-            ChatAudioPlaybackCoordinator.shared.toggle(msgID: message.msgID, url: URL(fileURLWithPath: path))
+            ChatAudioPlaybackCoordinator.shared.toggle(msgID: message.msgID, url: URL(fileURLWithPath: path), scope: audioPlaybackScope)
             return
         }
         if let urlString = payload.audioURL,
            !urlString.isEmpty,
            let url = URL(string: urlString) {
-            ChatAudioPlaybackCoordinator.shared.toggle(msgID: message.msgID, url: url)
+            ChatAudioPlaybackCoordinator.shared.toggle(msgID: message.msgID, url: url, scope: audioPlaybackScope)
             return
         }
-        downloadThenPlay(message: message)
+        downloadThenPlay(message: message, request: request)
     }
 
-    private func downloadThenPlay(message: MessageInfo) {
+    private func downloadThenPlay(message: MessageInfo, request: ChatAudioPlaybackCoordinator.PlaybackRequest) {
+        let generation = bindingGeneration
         MessageActionStore.create(message: message).downloadMedia(quality: nil) { [weak self] result in
             guard case .success = result else { return }
             DispatchQueue.main.async {
-                self?.playAfterDownload(msgID: message.msgID)
+                guard let self, self.bindingGeneration == generation, self.message?.msgID == message.msgID,
+                      self.window != nil, ChatAudioPlaybackCoordinator.shared.isCurrent(request) else { return }
+                self.playAfterDownload(msgID: message.msgID)
             }
         }
     }
 
     private func playAfterDownload(msgID: String) {
         let latest = messageListStore?.state.value.messageList.first { $0.msgID == msgID }
-        guard case .audio(let payload)? = latest?.messagePayload else { return }
+        guard let latest, latest.status != .revoked, latest.status != .deleted, latest.status != .violation,
+              case .audio(let payload) = latest.messagePayload else { return }
         if let path = payload.audioPath,
            !path.isEmpty,
            FileManager.default.fileExists(atPath: path) {
-            ChatAudioPlaybackCoordinator.shared.toggle(msgID: msgID, url: URL(fileURLWithPath: path))
+            ChatAudioPlaybackCoordinator.shared.toggle(msgID: msgID, url: URL(fileURLWithPath: path), scope: audioPlaybackScope)
         } else if let urlString = payload.audioURL,
                   !urlString.isEmpty,
                   let url = URL(string: urlString) {
-            ChatAudioPlaybackCoordinator.shared.toggle(msgID: msgID, url: url)
+            ChatAudioPlaybackCoordinator.shared.toggle(msgID: msgID, url: url, scope: audioPlaybackScope)
         }
     }
 
@@ -258,10 +281,23 @@ private final class VoiceIconView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    var isMirrored = false {
+        didSet { setNeedsLayout() }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Paths are drawn in a displaySize box at the origin; center that box so the icon
+        // lines up vertically with the duration label.
+        let origin = CGPoint(x: (bounds.width - displaySize) / 2, y: (bounds.height - displaySize) / 2)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in shapeLayers {
+            layer.frame = CGRect(origin: origin, size: CGSize(width: displaySize, height: displaySize))
+        }
+        CATransaction.commit()
         let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        transform = isRTL ? CGAffineTransform(scaleX: -1, y: 1) : .identity
+        transform = (isRTL != isMirrored) ? CGAffineTransform(scaleX: -1, y: 1) : .identity
     }
 
     func setColor(_ color: UIColor) {

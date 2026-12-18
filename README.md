@@ -4,7 +4,7 @@ English | [简体中文](README.cn.md)
 
 TUIChatKit is Tencent Cloud's ready-to-use iOS chat UI library built on AtomicXCore and Tencent Cloud Chat. It provides UIKit pages for conversations, contacts, one-to-one chats, and group chats. Add it to an existing application through Swift Package Manager (SwiftPM).
 
-This repository distributes the `TUIChatKit` product. Its UIKit source comes from the [`chat/uikit` directory of TUIKit_iOS](https://github.com/Tencent-RTC/TUIKit_iOS/tree/main/chat/uikit). Version **9.1.7822** is based on the TUIKit_iOS `main` commit [`b818d3e5`](https://github.com/Tencent-RTC/TUIKit_iOS/commit/b818d3e52c2c5efa87bc6a64321dac26c3160e7b).
+This repository distributes the `TUIChatKit` product. Version **9.1.7827** is packaged from the `chat/uikit` directory of the TUIKit_iOS release commit `005444c8e018082de4ffe207526c83edd7725e8a`. The UIKit source and resources are unchanged; this repository adjusts only the SwiftPM layout and manifest paths.
 
 ## Features
 
@@ -21,12 +21,10 @@ Voice/video call UI is not part of this product. Integrate a calling component s
 
 ## Requirements
 
-- iOS 14.0 or later.
-- SwiftPM tools version 5.9 or later; a compiler compatible with the binary dependencies is also required.
-- Xcode 16 or later is recommended. This release has been build-validated with Xcode 26.1.1 for iOS devices and simulators.
+- iOS 15.0 or later.
+- SwiftPM tools 6.0 or later; the source target uses Swift 5 language mode.
+- Build-validated with Xcode 27.2 for iOS simulator and device targets (without device signing).
 - A Tencent Cloud Chat application with an `SDKAppID`, a `UserID`, and a valid `UserSig`.
-
-The verification demo targets iOS 15.0. This does not change the library's iOS 14.0 deployment target.
 
 ## Install
 
@@ -34,7 +32,7 @@ The verification demo targets iOS 15.0. This does not change the library's iOS 1
 
 1. Select **File → Add Package Dependencies**.
 2. Enter `https://github.com/Tencent-RTC/ChatKit_SwiftPM.git`.
-3. Select **Exact Version** and enter `9.1.7822` to reproduce this release. Use an appropriate version range for future updates.
+3. Select **Exact Version** and enter `9.1.7827` to reproduce this release. Use an appropriate version range for future updates.
 4. Add the **TUIChatKit** product to your application target.
 
 `AlbumPicker` and `AlbumPickerCore` are internal binary targets, not separately exposed products. SwiftPM automatically downloads and embeds their XCFrameworks and resources. Do not add duplicate CocoaPods copies of these dependencies to the same target.
@@ -47,7 +45,7 @@ Add the following dependency and product reference to your package:
 dependencies: [
     .package(
         url: "https://github.com/Tencent-RTC/ChatKit_SwiftPM.git",
-        exact: "9.1.7822"
+        exact: "9.1.7827"
     )
 ],
 targets: [
@@ -66,7 +64,7 @@ Import the UI module:
 import TUIChatKit
 ```
 
-If your application directly uses `LoginStore`, `ConversationInfo`, or other AtomicXCore types, also add the **AtomicXCore** product from `https://github.com/Tencent-RTC/AtomicXCore_SwiftPM.git` to your target. Keep its version in the same `3.0.0..<5.0.0` range as TUIChatKit.
+If your application directly uses `LoginStore`, `ConversationInfo`, or other AtomicXCore types, also add the **AtomicXCore** product from `https://github.com/Tencent-RTC/AtomicXCore_SwiftPM.git` to your target. Keep its version in the same `5.4.0..<6.0.0` range as TUIChatKit.
 
 ## Authenticate
 
@@ -202,11 +200,13 @@ ChatKit_SwiftPM/
 
 | Dependency | Constraint |
 | --- | --- |
-| AtomicXCore_SwiftPM | `>= 3.0.0`, `< 5.0.0` |
-| Chat_SDK_SwiftPM | `>= 9.0.7652`, `< 10.0.0` |
-| Kingfisher | `>= 8.11.0`, `< 8.12.0` |
+| AtomicXCore_SwiftPM | `5.4.0..<6.0.0` |
+| Chat_SDK_SwiftPM | `9.1.7834..<10.0.0` (`TXIMSDK_Plus_iOS_XCFramework`) |
+| Kingfisher | `7.12.0` (exact) |
 | SnapKit | `>= 5.7.1`, `< 6.0.0` |
 | AlbumPicker / AlbumPickerCore | `1.0.8` binary artifacts |
+| tui-cmark-gfm | `0.29.17` binary artifact |
+| TXLiteAVSDK_VoiceAI_iOS | `13.6.0.255` binary artifact |
 
 The TUIChatKit release version is independent of these dependency versions. Asset catalogs are processed by SwiftPM; localized bundles retain their directory structure. No manual resource copying is required.
 

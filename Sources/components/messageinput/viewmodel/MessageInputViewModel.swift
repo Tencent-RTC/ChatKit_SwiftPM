@@ -14,9 +14,14 @@ final class MessageInputViewModel {
 
     let conversationID: String
 
-    let config: MessageInputConfigProtocol
+    let config: ChatMessageInputConfig
 
-    var onSendFailure: ((String) -> Void)?
+    var onSendFailure: ((String) -> Bool)?
+
+    /// 文本消息发送成功回调。机器人会话用它驱动「等待回复」状态机，对齐 Android 的
+    /// setTextSendCallbacks(onSent)：钩子挂在 ViewModel 的发送漏斗里，按钮、键盘、
+    /// 语音转文字等所有文本发送路径都会经过。
+    var onTextMessageSent: (() -> Void)?
 
     var isGroupChat: Bool {
         return conversationID.hasPrefix(Self.groupConversationPrefix)
@@ -34,7 +39,7 @@ final class MessageInputViewModel {
 
     // MARK: - Init
 
-    init(conversationID: String, config: MessageInputConfigProtocol = ChatMessageInputConfig()) {
+    init(conversationID: String, config: ChatMessageInputConfig = ChatMessageInputConfig()) {
         self.conversationID = conversationID
         self.config = config
         self.store = MessageInputStore.create(conversationID: conversationID)
@@ -53,9 +58,14 @@ final class MessageInputViewModel {
         if let quoted = quotedMessage {
             option.quotedMessage = quoted
         }
-        store.sendMessage(payload: .text(TextSendMessagePayload(text: text)), option: option) { [weak self] result in
-            self?.handleSendResult(result)
-        }
+        // 只敲了换行/空格也要能发送，得挡掉；否则真发出去一条空消息。
+        // 注意：判断用 trim 后的结果，但发出去的内容仍按用户原始输入，不做裁剪。
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        store.sendMessage(
+            payload: .text(TextSendMessagePayload(text: text)),
+            option: option,
+            completion: makeSendCompletion { [weak self] in self?.notifyTextMessageSent() }
+        )
     }
 
     func sendImageMessage(_ imagePath: String) {
@@ -66,10 +76,9 @@ final class MessageInputViewModel {
         }
         store.sendMessage(
             payload: .image(payload),
-            option: createSendMessageOption(pushDescription: LocalizedChatString("MessageTypeImage"))
-        ) { [weak self] result in
-            self?.handleSendResult(result)
-        }
+            option: createSendMessageOption(pushDescription: LocalizedChatString("MessageTypeImage")),
+            completion: makeSendCompletion()
+        )
     }
 
     func sendVideoMessage(_ videoPath: String, snapshotPath: String) {
@@ -90,20 +99,18 @@ final class MessageInputViewModel {
         )
         store.sendMessage(
             payload: .video(payload),
-            option: createSendMessageOption(pushDescription: LocalizedChatString("MessageTypeVideo"))
-        ) { [weak self] result in
-            self?.handleSendResult(result)
-        }
+            option: createSendMessageOption(pushDescription: LocalizedChatString("MessageTypeVideo")),
+            completion: makeSendCompletion()
+        )
     }
 
     func sendFileMessage(_ filePath: String, fileName: String, fileSize: Int) {
         let payload = FileSendMessagePayload(filePath: filePath, fileName: fileName, fileSize: fileSize)
         store.sendMessage(
             payload: .file(payload),
-            option: createSendMessageOption(pushDescription: LocalizedChatString("MessageTypeFile"))
-        ) { [weak self] result in
-            self?.handleSendResult(result)
-        }
+            option: createSendMessageOption(pushDescription: LocalizedChatString("MessageTypeFile")),
+            completion: makeSendCompletion()
+        )
     }
 
     func sendFaceMessage(groupIndex: Int, faceData: String, quotedMessage: MessageInfo? = nil) {
@@ -112,19 +119,16 @@ final class MessageInputViewModel {
         if let quoted = quotedMessage {
             option.quotedMessage = quoted
         }
-        store.sendMessage(payload: .face(payload), option: option) { [weak self] result in
-            self?.handleSendResult(result)
-        }
+        store.sendMessage(payload: .face(payload), option: option, completion: makeSendCompletion())
     }
 
     func sendVoiceMessage(_ voicePath: String, duration: Int) {
         let payload = AudioSendMessagePayload(audioFilePath: voicePath, duration: duration)
         store.sendMessage(
             payload: .audio(payload),
-            option: createSendMessageOption(pushDescription: LocalizedChatString("MessageTypeVoice"))
-        ) { [weak self] result in
-            self?.handleSendResult(result)
-        }
+            option: createSendMessageOption(pushDescription: LocalizedChatString("MessageTypeVoice")),
+            completion: makeSendCompletion()
+        )
     }
 
     func convertLocalAudioToText(filePath: String, onCompleted: @escaping (String?) -> Void) {
@@ -179,22 +183,54 @@ final class MessageInputViewModel {
         )
     }
 
+    private func makeSendCompletion(onSuccess: (() -> Void)? = nil) -> CompletionClosure {
+        return { [weak self] result in
+            guard let self else {
+                Self.toastSendFailure(result)
+                return
+            }
+            self.handleSendResult(result)
+            if case .success = result {
+                onSuccess?()
+            }
+        }
+    }
+
+    static func toastSendFailure(_ result: Result<Void, ErrorInfo>) {
+        guard case .failure(let error) = result else { return }
+        WindowToastManager.shared.error(failureReason(from: error))
+    }
+
     private func handleSendResult(_ result: Result<Void, ErrorInfo>) {
         switch result {
         case .success:
-            break
+            if ChatbotConversationPolicy.isChatbotConversation(conversationID) {
+                AIAssistantUsageReporter.reportSendMessageOnce()
+            }
         case .failure(let error):
             notifySendFailure(Self.failureReason(from: error))
         }
     }
 
-    private func notifySendFailure(_ reason: String) {
+    private func notifyTextMessageSent() {
         if Thread.isMainThread {
-            onSendFailure?(reason)
+            onTextMessageSent?()
         } else {
             DispatchQueue.main.async { [weak self] in
-                self?.onSendFailure?(reason)
+                self?.onTextMessageSent?()
             }
+        }
+    }
+
+    private func notifySendFailure(_ reason: String) {
+        let deliver = { [weak self] in
+            if self?.onSendFailure?(reason) == true { return }
+            WindowToastManager.shared.error(reason)
+        }
+        if Thread.isMainThread {
+            deliver()
+        } else {
+            DispatchQueue.main.async(execute: deliver)
         }
     }
 
@@ -204,7 +240,7 @@ final class MessageInputViewModel {
 
     private func createSendMessageOption(pushDescription: String) -> SendMessageOption {
         var option = SendMessageOption()
-        option.needReadReceipt = config.enableReadReceipt
+        option.needReadReceipt = config._enableReadReceipt
         option.offlinePushInfo = createOfflinePushInfo(pushDescription: pushDescription)
         return option
     }

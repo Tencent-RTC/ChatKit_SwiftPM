@@ -13,11 +13,13 @@ enum ConversationActionIDs {
 }
 
 final class ConversationListViewImpl: RTCBaseView {
-    private static let rowHeight: CGFloat = 72
+    private static let rowHeight: CGFloat = MetricsScheme.convItemH
+
+    private static let loadMoreThreshold = 3
 
     private let onConversationClick: (ConversationInfo) -> Void
 
-    private let config: ConversationActionConfigProtocol
+    private let config: ConversationActionConfig
 
     private let viewModel: ConversationListViewModel
 
@@ -33,11 +35,16 @@ final class ConversationListViewImpl: RTCBaseView {
         return table
     }()
 
-    private static let emptyIllustrationWidth: CGFloat = 88
+    // 01-06: 96pt circular plate holding a 48pt glyph, 16pt above the text, offset 180pt from the list top.
+    private static let emptyPlateSize: CGFloat = 96
 
-    private static let emptyIllustrationAspectRatio: CGFloat = 300.0 / 338.0
+    private static let emptyGlyphSize: CGFloat = 48
 
-    private static let emptyTextTopSpacing: CGFloat = 14
+    private static let emptyTextTopSpacing: CGFloat = CGFloat(SpacingScheme.bubbleSpacing)
+
+    private static let emptyTopOffset: CGFloat = 180
+
+    private let emptyPlateView = UIView()
 
     private lazy var emptyView: UIView = {
         let view = UIView()
@@ -46,22 +53,23 @@ final class ConversationListViewImpl: RTCBaseView {
     }()
 
     private lazy var emptyIllustrationView: UIImageView = {
-        let imageView = UIImageView(image: AtomicXChatResources.image(named: "uikit_empty_illustration"))
+        let imageView = UIImageView(image: AtomicXChatResources.image(named: "conversation_empty"))
         imageView.contentMode = .scaleAspectFit
+        imageView.tintColor = TUIChatKitTheme.colors.textColorDisable
         return imageView
     }()
 
     private lazy var emptyLabel: UILabel = {
         let label = UILabel()
         label.text = LocalizedChatString("EmptyContent")
-        label.font = FontScheme.caption2Regular
+        label.font = FontScheme.fontAction
         label.textColor = TUIChatKitTheme.colors.textColorTertiary
         label.textAlignment = .center
         return label
     }()
 
     init(onConversationClick: @escaping (ConversationInfo) -> Void,
-         config: ConversationActionConfigProtocol = ChatConversationActionConfig()) {
+         config: ConversationActionConfig = ConversationActionConfig()) {
         self.onConversationClick = onConversationClick
         self.config = config
         self.viewModel = ConversationListViewModel()
@@ -75,7 +83,8 @@ final class ConversationListViewImpl: RTCBaseView {
     public override func constructViewHierarchy() {
         addSubview(tableView)
         addSubview(emptyView)
-        emptyView.addSubview(emptyIllustrationView)
+        emptyView.addSubview(emptyPlateView)
+        emptyPlateView.addSubview(emptyIllustrationView)
         emptyView.addSubview(emptyLabel)
     }
 
@@ -84,17 +93,21 @@ final class ConversationListViewImpl: RTCBaseView {
             make.edges.equalToSuperview()
         }
         emptyView.snp.makeConstraints { make in
-            make.center.equalToSuperview()
+            make.top.equalToSuperview().offset(Self.emptyTopOffset)
+            make.centerX.equalToSuperview()
             make.leading.greaterThanOrEqualToSuperview()
             make.trailing.lessThanOrEqualToSuperview()
         }
-        emptyIllustrationView.snp.makeConstraints { make in
+        emptyPlateView.snp.makeConstraints { make in
             make.top.centerX.equalToSuperview()
-            make.width.equalTo(Self.emptyIllustrationWidth)
-            make.height.equalTo(Self.emptyIllustrationWidth).multipliedBy(Self.emptyIllustrationAspectRatio)
+            make.width.height.equalTo(Self.emptyPlateSize)
+        }
+        emptyIllustrationView.snp.makeConstraints { make in
+            make.center.equalToSuperview()
+            make.width.height.equalTo(Self.emptyGlyphSize)
         }
         emptyLabel.snp.makeConstraints { make in
-            make.top.equalTo(emptyIllustrationView.snp.bottom).offset(Self.emptyTextTopSpacing)
+            make.top.equalTo(emptyPlateView.snp.bottom).offset(Self.emptyTextTopSpacing)
             make.leading.trailing.bottom.equalToSuperview()
         }
     }
@@ -127,14 +140,16 @@ final class ConversationListViewImpl: RTCBaseView {
     }
 
     public override func setupViewStyle() {
-        let listColor = TUIChatKitTheme.colors.bgColorTopBar
+        let listColor = TUIChatKitTheme.colors.listColorDefault
         backgroundColor = listColor
         tableView.backgroundColor = listColor
+        emptyPlateView.backgroundColor = TUIChatKitTheme.colors.bgColorBottomBar
+        emptyPlateView.layer.cornerRadius = Self.emptyPlateSize / 2
     }
 
     private func buildActions(for conversation: ConversationInfo) -> [ConversationCustomAction] {
         var defaultActions: [ConversationCustomAction] = []
-        if config.isSupportMarkUnread {
+        if config._isSupportMarkUnread {
             let isUnread = viewModel.isUnread(conversation)
             let title = isUnread ? LocalizedChatString("MarkAsRead") : LocalizedChatString("MarkAsUnRead")
             defaultActions.append(ConversationCustomAction(ID: ConversationActionIDs.markUnread, title: title) { [weak self] _ in
@@ -145,31 +160,31 @@ final class ConversationListViewImpl: RTCBaseView {
                 }
             })
         }
-        if config.isSupportMute {
+        if config._isSupportMute {
             let willMute = conversation.receiveOption == .receive
             let title = willMute ? LocalizedChatString("ConversationMute") : LocalizedChatString("ConversationUnmute")
             defaultActions.append(ConversationCustomAction(ID: ConversationActionIDs.mute, title: title) { [weak self] _ in
                 self?.viewModel.muteConversation(conversation, mute: willMute)
             })
         }
-        if config.isSupportPin {
+        if config._isSupportPin {
             let pinned = conversation.isPinned
             let title = pinned ? LocalizedChatString("UnPin") : LocalizedChatString("Pin")
             defaultActions.append(ConversationCustomAction(ID: ConversationActionIDs.pin, title: title) { [weak self] _ in
                 self?.viewModel.pinConversation(conversation, pin: !pinned)
             })
         }
-        if config.isSupportClearHistory {
+        if config._isSupportClearHistory {
             defaultActions.append(ConversationCustomAction(ID: ConversationActionIDs.clearHistory, title: LocalizedChatString("ConversationClearChatHistory")) { [weak self] _ in
                 self?.confirmClearHistory(conversation)
             })
         }
-        if config.isSupportDelete {
+        if config._isSupportDelete {
             defaultActions.append(ConversationCustomAction(ID: ConversationActionIDs.delete, title: LocalizedChatString("Delete"), dangerous: true) { [weak self] _ in
                 self?.viewModel.deleteConversation(conversation)
             })
         }
-        if let customizer = config.actionCustomizer {
+        if let customizer = config._actionCustomizer {
             let editor = CustomEditor(items: defaultActions)
             customizer(editor)
             return editor.build()
@@ -178,46 +193,38 @@ final class ConversationListViewImpl: RTCBaseView {
     }
 
     private func confirmDeleteConversation(_ conversation: ConversationInfo, action: ConversationCustomAction) {
-        let alert = UIAlertController(
-            title: LocalizedChatString("ConversationDeleteChatConfirmTitle"),
-            message: nil,
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: LocalizedChatString("Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: LocalizedChatString("Delete"), style: .destructive) { _ in
+        let headerMessage = LocalizedChatString("ConversationDeleteChatConfirmTitle") + "\n" + LocalizedChatString("ConversationTipsDelete")
+        let panel = BottomOptionSheetPanel(
+            options: [BottomOptionSheetPanel.Option(title: LocalizedChatString("Delete"), isDangerous: true)],
+            headerMessage: headerMessage
+        ) { _ in
             action.action(conversation)
-        })
-        findViewController()?.present(alert, animated: true)
+        }
+        panel.modalPresentationStyle = .overFullScreen
+        findViewController()?.present(panel, animated: false)
     }
 
     private func confirmClearHistory(_ conversation: ConversationInfo) {
         let titleKey = conversation.type == .group ? "ClearGroupHistoryTips" : "ClearContactHistoryTips"
-        let alert = UIAlertController(
-            title: LocalizedChatString(titleKey),
-            message: nil,
-            preferredStyle: .alert
+        WindowAlertManager.shared.showAlert(
+            message: LocalizedChatString(titleKey),
+            cancelText: LocalizedChatString("Cancel"),
+            confirmText: LocalizedChatString("Clear"),
+            isDestructive: true,
+            onConfirm: { [weak self] in
+                self?.viewModel.clearHistory(conversation)
+            }
         )
-        alert.addAction(UIAlertAction(title: LocalizedChatString("Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: LocalizedChatString("Confirm"), style: .destructive) { [weak self] _ in
-            self?.viewModel.clearHistory(conversation)
-        })
-        findViewController()?.present(alert, animated: true)
     }
 
     private func showMoreActionSheet(actions: [ConversationCustomAction], conversation: ConversationInfo) {
-        let alert = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        for action in actions {
-            let style: UIAlertAction.Style = action.dangerous ? .destructive : .default
-            alert.addAction(UIAlertAction(title: action.title, style: style) { _ in
-                action.action(conversation)
-            })
+        let options = actions.map { BottomOptionSheetPanel.Option(title: $0.title, isDangerous: $0.dangerous) }
+        let panel = BottomOptionSheetPanel(options: options) { index in
+            guard actions.indices.contains(index) else { return }
+            actions[index].action(conversation)
         }
-        alert.addAction(UIAlertAction(title: LocalizedChatString("Cancel"), style: .cancel))
-        if traitCollection.userInterfaceIdiom == .pad, let popover = alert.popoverPresentationController {
-            popover.sourceView = self
-            popover.sourceRect = bounds
-        }
-        findViewController()?.present(alert, animated: true)
+        panel.modalPresentationStyle = .overFullScreen
+        findViewController()?.present(panel, animated: false)
     }
 
     private func findViewController() -> UIViewController? {
@@ -248,7 +255,7 @@ extension ConversationListViewImpl: UITableViewDataSource {
         let conversation = conversations[indexPath.row]
         cell.configure(with: conversation)
         let colors = TUIChatKitTheme.colors
-        cell.backgroundColor = conversation.isPinned ? colors.bgColorInput : colors.bgColorOperate
+        cell.backgroundColor = conversation.isPinned ? colors.listColorFocused : colors.listColorDefault
         cell.setSeparatorHidden(indexPath.row == conversations.count - 1)
         return cell
     }
@@ -259,6 +266,12 @@ extension ConversationListViewImpl: UITableViewDelegate {
     public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let conversation = conversations[indexPath.row]
         onConversationClick(conversation)
+    }
+
+    public func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if indexPath.row >= conversations.count - Self.loadMoreThreshold {
+            viewModel.loadMoreIfNeeded()
+        }
     }
 
     public func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
@@ -278,12 +291,13 @@ extension ConversationListViewImpl: UITableViewDelegate {
                     self?.confirmDeleteConversation(conversation, action: action)
                     completion(true)
                 }
+                deleteContextualAction?.backgroundColor = TUIChatKitTheme.colors.buttonColorHangupDefault
             case ConversationActionIDs.markUnread:
                 let markAction = UIContextualAction(style: .normal, title: action.title) { _, _, completion in
                     action.action(conversation)
                     completion(true)
                 }
-                markAction.backgroundColor = TUIChatKitTheme.colors.buttonColorPrimaryDefault
+                markAction.backgroundColor = TUIChatKitTheme.colors.tagColorLevel1
                 markContextualAction = markAction
             default:
                 sheetActions.append(action)
@@ -293,16 +307,17 @@ extension ConversationListViewImpl: UITableViewDelegate {
         if let deleteContextualAction = deleteContextualAction {
             swipeActions.append(deleteContextualAction)
         }
-        if let markContextualAction = markContextualAction {
-            swipeActions.append(markContextualAction)
-        }
         if !sheetActions.isEmpty {
             let moreAction = UIContextualAction(style: .normal, title: LocalizedChatString("More")) { [weak self] _, _, completion in
                 self?.showMoreActionSheet(actions: sheetActions, conversation: conversation)
                 completion(true)
             }
-            moreAction.backgroundColor = .systemOrange
+            moreAction.backgroundColor = TUIChatKitTheme.colors.tagColorLevel2
             swipeActions.append(moreAction)
+        }
+        // Trailing actions are laid out from the trailing edge inward; design order reads 标为未读 / 更多 / 删除.
+        if let markContextualAction = markContextualAction {
+            swipeActions.append(markContextualAction)
         }
 
         guard !swipeActions.isEmpty else { return nil }

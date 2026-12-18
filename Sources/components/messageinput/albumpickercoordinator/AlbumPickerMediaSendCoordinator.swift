@@ -1,4 +1,5 @@
 import Foundation
+import Photos
 import UIKit
 import AlbumPicker
 import AlbumPickerCore
@@ -7,28 +8,26 @@ import AtomicXCore
 final class AlbumPickerMediaSendCoordinator {
     static let shared = AlbumPickerMediaSendCoordinator()
 
-    private static let maxSelectionCount = 9
-
-    private static let maxVideoOutputSizeInMB = 100
-
-    private static let maxVideoDurationInSeconds = 600
-
     private var activeSessions: [String: AlbumPickerSendSession] = [:]
 
     private var isPickerVisible = false
 
-    func showAlbumPicker(conversationID: String) {
+    func showAlbumPicker(conversationID: String,
+                         enableReadReceipt: Bool,
+                         config: ChatMessageInputConfig = ChatMessageInputConfig()) {
         if conversationID.isEmpty || isPickerVisible {
             return
         }
         guard let presenter = Self.topMostViewController() else { return }
         AlbumPickerCoreTheme.shared.currentPrimaryColor = TUIChatKitTheme.colors.buttonColorPrimaryDefault
+        AlbumPickerCoreLanguage.shared.current = .chatKitCurrent
 
         let pickerController = UIViewController()
         pickerController.modalPresentationStyle = .fullScreen
 
         let session = AlbumPickerSendSession(
             conversationID: conversationID,
+            enableReadReceipt: enableReadReceipt,
             pickerController: pickerController,
             onPickerDismissed: { [weak self] in
                 self?.isPickerVisible = false
@@ -41,7 +40,7 @@ final class AlbumPickerMediaSendCoordinator {
 
         let albumView = AlbumPickerView()
         albumView.delegate = session
-        albumView.initialize(config: Self.makeConfig(), theme: Self.makeTheme())
+        albumView.initialize(config: Self.makeConfig(from: config), theme: Self.makeTheme())
         pickerController.view = albumView
 
         isPickerVisible = true
@@ -50,16 +49,32 @@ final class AlbumPickerMediaSendCoordinator {
 
     private init() {}
 
-    private static func makeConfig() -> AlbumPickerConfig {
+    private static func makeConfig(from inputConfig: ChatMessageInputConfig) -> AlbumPickerConfig {
         var config = AlbumPickerConfig(
-            maxSelectionCount: maxSelectionCount,
+            maxSelectionCount: inputConfig._albumMaxSelectionCount,
             style: .likeWeChat,
-            mediaFilter: .imageAndVideo,
-            compressQuality: .standard
+            mediaFilter: mediaFilter(from: inputConfig._albumMediaFilter),
+            language: .chatKitCurrent,
+            compressQuality: compressQuality(from: inputConfig._albumCompressQuality)
         )
-        config.maxOutputFileSizeInMB = maxVideoOutputSizeInMB
-        config.maxVideoDurationInSeconds = maxVideoDurationInSeconds
+        config.maxOutputFileSizeInMB = inputConfig._albumMaxVideoOutputSizeInMB
+        config.maxVideoDurationInSeconds = inputConfig._albumMaxVideoDurationInSeconds
         return config
+    }
+
+    private static func mediaFilter(from filter: MessageInputAlbumMediaFilter) -> AlbumPickerMediaFilter {
+        switch filter {
+        case .imageOnly: return .imageOnly
+        case .videoOnly: return .videoOnly
+        case .imageAndVideo: return .imageAndVideo
+        }
+    }
+
+    private static func compressQuality(from quality: MessageInputAlbumCompressQuality) -> AlbumPickerCompressQuality {
+        switch quality {
+        case .standard: return .standard
+        case .high: return .high
+        }
     }
 
     private static func makeTheme() -> AlbumPickerTheme {
@@ -95,6 +110,7 @@ private final class AlbumPickerSendSession: NSObject, AlbumPickerDelegate {
     }
 
     private let conversationID: String
+    private let enableReadReceipt: Bool
 
     private let inputStore: MessageInputStore
 
@@ -103,8 +119,6 @@ private final class AlbumPickerSendSession: NSObject, AlbumPickerDelegate {
     private let onPickerDismissed: () -> Void
 
     private let onCompleted: (AlbumPickerSendSession) -> Void
-
-    private let placeholderStore = AlbumPickerPlaceholderStore.shared
 
     private var placeholderStates: [String: PlaceholderState] = [:]
 
@@ -117,10 +131,12 @@ private final class AlbumPickerSendSession: NSObject, AlbumPickerDelegate {
     private var isFinished = false
 
     init(conversationID: String,
+         enableReadReceipt: Bool,
          pickerController: UIViewController,
          onPickerDismissed: @escaping () -> Void,
          onCompleted: @escaping (AlbumPickerSendSession) -> Void) {
         self.conversationID = conversationID
+        self.enableReadReceipt = enableReadReceipt
         self.inputStore = MessageInputStore.create(conversationID: conversationID)
         self.pickerController = pickerController
         self.onPickerDismissed = onPickerDismissed
@@ -138,6 +154,11 @@ private final class AlbumPickerSendSession: NSObject, AlbumPickerDelegate {
 
     func onMediaProcessing(albumMedia: AlbumMedia, progress: Float, error: Bool) {
         if error {
+            let path = albumMedia.mediaPath ?? ""
+            if albumMedia.mediaType == .image, imageExceedsSendLimit(path: path, asset: albumMedia.asset) {
+                rejectOversizedImage(albumMedia)
+                return
+            }
             markSendFailed(albumMedia)
             return
         }
@@ -145,7 +166,12 @@ private final class AlbumPickerSendSession: NSObject, AlbumPickerDelegate {
             updatePlaceholderProgress(for: albumMedia, progress: progress)
             return
         }
-        if let path = albumMedia.mediaPath, !path.isEmpty {
+        let path = albumMedia.mediaPath ?? ""
+        if albumMedia.mediaType == .image, imageExceedsSendLimit(path: path, asset: albumMedia.asset) {
+            rejectOversizedImage(albumMedia)
+            return
+        }
+        if !path.isEmpty {
             sendOnce(albumMedia) { [weak self] in
                 self?.sendMedia(albumMedia, path: path)
             }
@@ -209,7 +235,7 @@ private final class AlbumPickerSendSession: NSObject, AlbumPickerDelegate {
     private func applyPlaceholder(for media: AlbumMedia) {
         let placeholderID = Self.makePlaceholderID(sessionID: sessionID, mediaID: media.id)
         guard let state = placeholderStates[placeholderID] else { return }
-        placeholderStore.upsert(
+        MessageListHelper.addPlaceholder(
             conversationID: conversationID,
             info: MessagePlaceholderInfo(
                 placeholderID: state.placeholderID,
@@ -246,13 +272,17 @@ private func sendOnce(_ media: AlbumMedia, _ send: @escaping () -> Void) {
         case .video:
             sendVideoMessage(path, snapshotPath: reusableSnapshotPath ?? "", media: media)
         case .image:
-            inputStore.sendMessage(payload: .image(makeImagePayload(imagePath: path)), option: makeSendOption(), completion: nil)
+            if imageExceedsSendLimit(path: path, asset: media.asset) {
+                rejectOversizedImage(media)
+                return
+            }
+            inputStore.sendMessage(payload: .image(makeImagePayload(imagePath: path)), option: makeSendOption(), completion: MessageInputViewModel.toastSendFailure)
         }
     }
 
     private func makeSendOption() -> SendMessageOption {
         var option = SendMessageOption()
-        option.needReadReceipt = ChatMessageInputConfig().enableReadReceipt
+        option.needReadReceipt = enableReadReceipt
         return option
     }
 
@@ -280,7 +310,30 @@ private func sendOnce(_ media: AlbumMedia, _ send: @escaping () -> Void) {
             snapshotWidth: snapshotWidth,
             snapshotHeight: snapshotHeight
         )
-        inputStore.sendMessage(payload: .video(payload), option: makeSendOption(), completion: nil)
+        inputStore.sendMessage(payload: .video(payload), option: makeSendOption(), completion: MessageInputViewModel.toastSendFailure)
+    }
+
+    /// Size comes from the path AlbumPicker returns. An empty path falls back to the PHAsset resource.
+    private func imageExceedsSendLimit(path: String, asset: PHAsset?) -> Bool {
+        let size: Int64
+        let isGif: Bool
+        if !path.isEmpty {
+            size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
+            isGif = path.lowercased().hasSuffix(".gif")
+        } else if let asset, let resource = PHAssetResource.assetResources(for: asset).first {
+            size = (resource.value(forKey: "fileSize") as? Int64) ?? 0
+            isGif = resource.originalFilename.lowercased().hasSuffix(".gif")
+        } else {
+            return false
+        }
+        let limit: Int64 = isGif ? 10 * 1024 * 1024 : 28 * 1024 * 1024
+        return size > limit
+    }
+
+    private func rejectOversizedImage(_ media: AlbumMedia) {
+        sentMediaIDs.insert(media.id)
+        removePlaceholder(for: media)
+        WindowToastManager.shared.error(LocalizedChatString("FileSizeCheckLimited"))
     }
 
     private func markSendFailed(_ media: AlbumMedia) {
@@ -293,13 +346,13 @@ private func sendOnce(_ media: AlbumMedia, _ send: @escaping () -> Void) {
     private func removePlaceholder(for media: AlbumMedia) {
         let placeholderID = Self.makePlaceholderID(sessionID: sessionID, mediaID: media.id)
         guard let state = placeholderStates.removeValue(forKey: placeholderID) else { return }
-        placeholderStore.remove(conversationID: conversationID, placeholderID: state.placeholderID)
+        MessageListHelper.removePlaceholder(conversationID: conversationID, placeholderID: state.placeholderID)
     }
 
     private func sendPendingTextIfNeeded() {
         if let text = pendingText, !text.isEmpty, !didSendPendingText {
             didSendPendingText = true
-            inputStore.sendMessage(payload: .text(TextSendMessagePayload(text: text)), option: makeSendOption(), completion: nil)
+            inputStore.sendMessage(payload: .text(TextSendMessagePayload(text: text)), option: makeSendOption(), completion: MessageInputViewModel.toastSendFailure)
         }
     }
 
@@ -326,17 +379,16 @@ private func sendOnce(_ media: AlbumMedia, _ send: @escaping () -> Void) {
         placeholderStates.removeAll()
 
         for state in states where state.mediaPath == nil {
-            placeholderStore.remove(conversationID: conversationID, placeholderID: state.placeholderID)
+            MessageListHelper.removePlaceholder(conversationID: conversationID, placeholderID: state.placeholderID)
         }
         let sendingIDs = states.filter { $0.mediaPath != nil }.map { $0.placeholderID }
         if sendingIDs.isEmpty {
             return
         }
-        let store = placeholderStore
         let targetConversationID = conversationID
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.placeholderCleanupDelay) {
             for placeholderID in sendingIDs {
-                store.remove(conversationID: targetConversationID, placeholderID: placeholderID)
+                MessageListHelper.removePlaceholder(conversationID: targetConversationID, placeholderID: placeholderID)
             }
         }
     }
@@ -362,4 +414,15 @@ private func sendOnce(_ media: AlbumMedia, _ send: @escaping () -> Void) {
     private static let progressUpdateStep = 5
     private static let placeholderCleanupDelay: TimeInterval = 3
     private static let placeholderIDPrefix = "album_picker_processing_"
+}
+
+extension AlbumPickerCoreLanguage.Language {
+    static var chatKitCurrent: AlbumPickerCoreLanguage.Language {
+        let language = LanguageHelper.getCurrentLanguage()
+        if language.hasPrefix("ar") { return .ar }
+        if language.hasPrefix("zh-Hant") { return .zhHant }
+        if language.hasPrefix("zh") { return .zhHans }
+        if language.hasPrefix("en") { return .en }
+        return .system
+    }
 }

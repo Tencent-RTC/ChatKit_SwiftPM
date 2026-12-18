@@ -4,9 +4,9 @@ import SnapKit
 import AtomicXCore
 
 final class MessageCallContentView: UIView, MessageContentView {
-    private static let horizontalInset = CGFloat(SpacingScheme.iconIconSpacing)
+    private static let horizontalInset = MetricsScheme.chatBubblePaddingH
 
-    private static let verticalInset = CGFloat(SpacingScheme.smallSpacing)
+    private static let verticalInset = MetricsScheme.chatBubblePaddingV
 
     private static let iconTextSpacing = CGFloat(SpacingScheme.smallSpacing)
 
@@ -58,7 +58,7 @@ final class MessageCallContentView: UIView, MessageContentView {
             : TUIChatKitTheme.colors.textColorPrimary
 
         textLabel.text = callModel.displayString(
-            senderShowName: MessageListHelper.senderShowName(of: message)
+            senderShowName: MessageDisplayHelper.senderShowName(of: message)
         )
         textLabel.textColor = contentColor
 
@@ -85,7 +85,7 @@ final class MessageCallContentView: UIView, MessageContentView {
     }
 
     private func setupViewStyle() {
-        textLabel.font = FontScheme.caption1Regular
+        textLabel.font = FontScheme.fontBody
         textLabel.numberOfLines = Self.textMaxLines
         iconImageView.contentMode = .scaleAspectFit
     }
