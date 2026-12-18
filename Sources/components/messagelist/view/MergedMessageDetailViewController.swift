@@ -6,7 +6,7 @@ import AtomicXCore
 final class MergedMessageDetailViewController: UIViewController, SystemNavigationBarPage {
     private let mergedMessage: MessageInfo
 
-    private let config: MessageListConfigProtocol
+    private let config: ChatMessageListConfig
 
     private let messageListStore: MessageListStore
 
@@ -21,6 +21,7 @@ final class MergedMessageDetailViewController: UIViewController, SystemNavigatio
     private var pendingHighlightIndex: Int?
 
     private var mediaObservers: [NSObjectProtocol] = []
+    private let audioPlaybackScope = ChatAudioPlaybackScope()
 
     private static let mediaDownloadNotificationName = Notification.Name(rawValue: "messageMediaDownload")
 
@@ -65,7 +66,7 @@ final class MergedMessageDetailViewController: UIViewController, SystemNavigatio
 
     // MARK: - Init
 
-    init(mergedMessage: MessageInfo, conversationID: String, config: MessageListConfigProtocol = ChatMessageListConfig(alignment: LanguageHelper.isRTL ? .right : .left)) {
+    init(mergedMessage: MessageInfo, conversationID: String, config: ChatMessageListConfig = ChatMessageListConfig(alignment: LanguageHelper.isRTL ? .right : .left)) {
         self.mergedMessage = mergedMessage
         self.conversationID = conversationID
         self.config = config
@@ -90,6 +91,16 @@ final class MergedMessageDetailViewController: UIViewController, SystemNavigatio
         bindInteraction()
         observeMediaDownloadNotifications()
         loadMergedMessages()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        audioPlaybackScope.setVisible(true)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        audioPlaybackScope.setVisible(false)
     }
 
     deinit {
@@ -137,9 +148,9 @@ final class MergedMessageDetailViewController: UIViewController, SystemNavigatio
     }
 
     private func setupViewStyle() {
-        let listColor = TUIChatKitTheme.colors.listColorDefault
-        view.backgroundColor = listColor
-        tableView.backgroundColor = listColor
+        let backgroundColor = TUIChatKitTheme.colors.bgColorDefault
+        view.backgroundColor = backgroundColor
+        tableView.backgroundColor = backgroundColor
     }
 
     private func registerCells() {
@@ -231,7 +242,7 @@ final class MergedMessageDetailViewController: UIViewController, SystemNavigatio
     }
 
     private func isLeft(for message: MessageInfo) -> Bool {
-        switch config.alignment {
+        switch config._alignment {
         case .left: return true
         case .right: return false
         case .twoSided: return !message.isSentBySelf
@@ -251,7 +262,10 @@ final class MergedMessageDetailViewController: UIViewController, SystemNavigatio
             onMergedMessageTap: { [weak self] tapped in
                 guard tapped.status != .violation else { return }
                 self?.openInnerMergedDetail(tapped)
-            }
+            },
+            conversationID: message.conversationType == .c2c && !message.to.isEmpty
+                ? ChatUtil.getC2CConversationID(message.to) : nil,
+            audioPlaybackScope: audioPlaybackScope
         )
     }
 
@@ -347,9 +361,7 @@ final class MergedMessageDetailViewController: UIViewController, SystemNavigatio
     }
 
     private func isQuotedOriginalUnreachable(_ quoteInfo: MessageQuoteInfo) -> Bool {
-        if quoteInfo.status == .revoked { return true }
-        if quoteInfo.status == .deleted, quoteInfo.messagePayload == nil { return true }
-        return false
+        return quoteInfo.status == .deleted || quoteInfo.status == .revoked
     }
 
     private func indexOfLoadedQuotedMessage(_ quoteInfo: MessageQuoteInfo) -> Int? {
@@ -437,7 +449,7 @@ extension MergedMessageDetailViewController: UITableViewDataSource {
             return UITableViewCell()
         }
         let text = MessageCellRegistry.shared.centeredText(for: message, kind: kind, config: config)
-        cell.configure(text: text, timeString: timeString, showTime: config.isShowTimeMessage)
+        cell.configure(text: text, timeString: timeString, showTime: config._isShowTimeMessage)
         return cell
     }
 

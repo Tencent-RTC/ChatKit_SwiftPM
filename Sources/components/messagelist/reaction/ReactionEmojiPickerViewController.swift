@@ -10,17 +10,17 @@ final class ReactionEmojiPickerViewController: UIViewController {
 
     private static let maxHeight: CGFloat = 520
 
-    private static let topCornerRadius = CGFloat(RadiusScheme.superLargeRadius)
+    private static let topCornerRadius = MetricsScheme.sheetRadius
 
-    private static let horizontalPadding = CGFloat(SpacingScheme.bubbleSpacing)
+    private static let horizontalPadding = CGFloat(SpacingScheme.iconIconSpacing)
 
     private static let bottomPadding = CGFloat(SpacingScheme.normalSpacing)
 
     private static let dragHandleAreaHeight: CGFloat = 32
 
-    private static let dragHandleWidth: CGFloat = 40
+    private static let dragHandleWidth: CGFloat = 36
 
-    private static let dragHandleHeight: CGFloat = 16
+    private static let dragHandleHeight: CGFloat = 4
 
     private static let dismissDragThresholdRatio: CGFloat = 0.15
 
@@ -28,11 +28,9 @@ final class ReactionEmojiPickerViewController: UIViewController {
 
     private static let presentAnimationDuration: TimeInterval = 0.25
 
-    private static let backdropDimAlpha: CGFloat = 0.32
+    private static let columns: CGFloat = 7
 
-    private static let columns: CGFloat = 8
-
-    private static let cellHeight: CGFloat = 44
+    private static let cellHeight: CGFloat = 48
 
     private static let emojiGlyphSize: CGFloat = 32
 
@@ -41,6 +39,8 @@ final class ReactionEmojiPickerViewController: UIViewController {
     private static let headerHeight: CGFloat = 12 + headerVerticalPadding * 2
 
     private let message: MessageInfo
+
+    private weak var source: AnyObject?
 
     private let backdropView = UIView()
 
@@ -56,15 +56,18 @@ final class ReactionEmojiPickerViewController: UIViewController {
 
     private var hasAnimatedIn = false
 
-    static func present(message: MessageInfo) {
+    private var isDismissing = false
+
+    static func present(message: MessageInfo, source: AnyObject? = nil) {
         guard let presenter = topViewController() else { return }
-        let controller = ReactionEmojiPickerViewController(message: message)
+        let controller = ReactionEmojiPickerViewController(message: message, source: source)
         controller.modalPresentationStyle = .overFullScreen
         presenter.present(controller, animated: false)
     }
 
-    private init(message: MessageInfo) {
+    private init(message: MessageInfo, source: AnyObject?) {
         self.message = message
+        self.source = source
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -87,10 +90,10 @@ final class ReactionEmojiPickerViewController: UIViewController {
 
     private func buildSections() {
         let allEmojis = EmojiManager.shared.getPickerEmojis()
-        let emojiByName = Dictionary(uniqueKeysWithValues: allEmojis.compactMap { emoji -> (String, EmojiData)? in
+        let emojiByName = Dictionary(allEmojis.compactMap { emoji -> (String, EmojiData)? in
             guard let name = emoji.name else { return nil }
             return (name, emoji)
-        })
+        }, uniquingKeysWith: { first, _ in first })
         let recentNames = EmojiManager.shared.getRecentEmojis(groupID: EmojiManager.shared.reactionGroupID())
         let recentEmojis = recentNames.compactMap { emojiByName[$0] }
         if !recentEmojis.isEmpty {
@@ -110,11 +113,9 @@ final class ReactionEmojiPickerViewController: UIViewController {
         view.addSubview(sheetView)
         sheetView.addSubview(dragHandleArea)
 
-        let handleIcon = UIImageView()
-        handleIcon.contentMode = .scaleAspectFit
-        handleIcon.tintColor = TUIChatKitTheme.colors.strokeColorPrimary
-        handleIcon.image = AtomicXChatResources.image(named: "message_chevron_down")?.withRenderingMode(.alwaysTemplate)
-            ?? UIImage(systemName: "chevron.down")
+        let handleIcon = UIView()
+        handleIcon.backgroundColor = TUIChatKitTheme.colors.switchColorOff
+        handleIcon.layer.cornerRadius = Self.dragHandleHeight / 2
         handleIcon.isUserInteractionEnabled = false
         dragHandleArea.addSubview(handleIcon)
         handleIcon.snp.makeConstraints { make in
@@ -148,7 +149,7 @@ final class ReactionEmojiPickerViewController: UIViewController {
     }
 
     private func setupViewStyle() {
-        backdropView.backgroundColor = UIColor.black.withAlphaComponent(Self.backdropDimAlpha)
+        backdropView.backgroundColor = TUIChatKitTheme.colors.bgColorElementMask
         backdropView.alpha = 0
         sheetView.backgroundColor = TUIChatKitTheme.colors.bgColorDialog
         sheetView.layer.cornerRadius = Self.topCornerRadius
@@ -173,7 +174,9 @@ final class ReactionEmojiPickerViewController: UIViewController {
         super.viewDidLayoutSubviews()
         let windowHeight = view.bounds.height
         guard windowHeight > 0 else { return }
-        let target = min(max(windowHeight * Self.heightScreenRatio, Self.minHeight), Self.maxHeight)
+        let preferred = min(max(windowHeight * Self.heightScreenRatio, Self.minHeight), Self.maxHeight)
+        // Never taller than the area below the status bar (short windows, e.g. landscape / split view).
+        let target = min(preferred, windowHeight - view.safeAreaInsets.top)
         if sheetHeight != target {
             sheetHeight = target
             if sheetView.frame == .zero {
@@ -213,14 +216,19 @@ final class ReactionEmojiPickerViewController: UIViewController {
     }
 
     @objc private func handleBackdropTap() {
+        guard !isDismissing else { return }
+        isDismissing = true
         animateOut { [weak self] in self?.dismiss(animated: false) }
     }
 
     @objc private func handleHandleTap() {
+        guard !isDismissing else { return }
+        isDismissing = true
         animateOut { [weak self] in self?.dismiss(animated: false) }
     }
 
     @objc private func handleDragPan(_ gesture: UIPanGestureRecognizer) {
+        guard !isDismissing else { return }
         let translation = gesture.translation(in: view)
         switch gesture.state {
         case .changed:
@@ -229,6 +237,7 @@ final class ReactionEmojiPickerViewController: UIViewController {
         case .ended, .cancelled:
             let dismissed = translation.y >= sheetHeight * Self.dismissDragThresholdRatio
             if dismissed {
+                isDismissing = true
                 animateOut { [weak self] in self?.dismiss(animated: false) }
             } else {
                 UIView.animate(withDuration: Self.dragAnimationDuration) {
@@ -241,14 +250,15 @@ final class ReactionEmojiPickerViewController: UIViewController {
     }
 
     private func handleEmojiSelected(_ emoji: EmojiData) {
-        guard let name = emoji.name else { return }
+        guard !isDismissing, let name = emoji.name else { return }
+        isDismissing = true
         let hasReacted = message.reactionList.contains { $0.reactionID == name && $0.reactedByMyself }
         if !hasReacted {
             EmojiManager.shared.addRecentEmoji(emoji, groupID: EmojiManager.shared.reactionGroupID())
         }
         NotificationCenter.default.post(
             name: NSNotification.Name("messageReactionToggle"),
-            object: nil,
+            object: source,
             userInfo: ["message": message, "reactionID": name]
         )
         animateOut { [weak self] in self?.dismiss(animated: false) }
@@ -372,7 +382,7 @@ private final class ReactionPickerHeaderView: UICollectionReusableView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        titleLabel.font = FontScheme.caption3Regular
+        titleLabel.font = FontScheme.fontSummary
         titleLabel.textColor = TUIChatKitTheme.colors.textColorSecondary
         addSubview(titleLabel)
         titleLabel.snp.makeConstraints { make in

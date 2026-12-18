@@ -3,14 +3,16 @@ import UIKit
 import SnapKit
 import AtomicXCore
 
-final class MessageFallbackContentView: UIView, MessageContentView {
-    private static let cornerRadius: CGFloat = 10
+final class MessageFallbackContentView: UIView, MessageContentView, MessageBubbleMaxWidthUpdatable {
+    private static let cornerRadius = MetricsScheme.chatBubbleRadius
 
-    private static let horizontalInset = CGFloat(SpacingScheme.iconIconSpacing)
+    private static let horizontalInset = MetricsScheme.chatBubblePaddingH
 
-    private static let verticalInset = CGFloat(SpacingScheme.smallSpacing)
+    private static let verticalInset = MetricsScheme.chatBubblePaddingV
 
-    private static let maxBubbleWidth: CGFloat = UIScreen.main.bounds.width * 0.72
+    private var maxBubbleWidth: CGFloat = UIScreen.main.bounds.width * ChatMessageListConfig.defaultBubbleMaxWidthRatio
+
+    private var maxWidthConstraint: Constraint?
 
     private let kind: MessageContentKind
 
@@ -35,8 +37,19 @@ final class MessageFallbackContentView: UIView, MessageContentView {
     // MARK: - MessageContentView
 
     func bind(message: MessageInfo, context: MessageContentContext) {
+        maxBubbleWidth = UIScreen.main.bounds.width * context.config._bubbleMaxWidthRatio
+        maxWidthConstraint?.update(offset: maxBubbleWidth)
+        textLabel.preferredMaxLayoutWidth = max(0, maxBubbleWidth - Self.horizontalInset * 2)
         textLabel.text = displayText(for: message, context: context)
         applyBubbleStyle(isSelf: message.isSentBySelf)
+    }
+
+    func updateMaxBubbleWidth(_ maxWidth: CGFloat) {
+        let clamped = max(Self.horizontalInset * 2, maxWidth)
+        guard abs(maxBubbleWidth - clamped) > 0.5 else { return }
+        maxBubbleWidth = clamped
+        maxWidthConstraint?.update(offset: clamped)
+        textLabel.preferredMaxLayoutWidth = max(0, clamped - Self.horizontalInset * 2)
     }
 
     // MARK: - Private
@@ -49,7 +62,7 @@ final class MessageFallbackContentView: UIView, MessageContentView {
     private func activateConstraints() {
         bubbleView.snp.makeConstraints { make in
             make.edges.equalToSuperview()
-            make.width.lessThanOrEqualTo(Self.maxBubbleWidth)
+            maxWidthConstraint = make.width.lessThanOrEqualTo(maxBubbleWidth).constraint
         }
         textLabel.snp.makeConstraints { make in
             make.top.bottom.equalToSuperview().inset(Self.verticalInset)
@@ -61,7 +74,7 @@ final class MessageFallbackContentView: UIView, MessageContentView {
         bubbleView.layer.cornerRadius = Self.cornerRadius
         bubbleView.clipsToBounds = true
         textLabel.numberOfLines = 0
-        textLabel.font = FontScheme.caption2Regular
+        textLabel.font = FontScheme.fontBody
     }
 
     private func displayText(for message: MessageInfo, context: MessageContentContext) -> String {
@@ -70,13 +83,13 @@ final class MessageFallbackContentView: UIView, MessageContentView {
         }
 
         if kind == .unsupported {
-            return context.config.isShowUnsupportMessage ? LocalizedChatString("MessageUnsupportedType") : ""
+            return context.config._isShowUnsupportMessage ? LocalizedChatString("MessageUnsupportedType") : ""
         }
-        let abstract = MessageListHelper.getMessageAbstract(message)
+        let abstract = MessageDisplayHelper.getMessageAbstract(message)
         if !abstract.isEmpty {
             return abstract
         }
-        return context.config.isShowUnsupportMessage ? LocalizedChatString("MessageUnsupportedType") : ""
+        return context.config._isShowUnsupportMessage ? LocalizedChatString("MessageUnsupportedType") : ""
     }
 
     private func applyBubbleStyle(isSelf: Bool) {

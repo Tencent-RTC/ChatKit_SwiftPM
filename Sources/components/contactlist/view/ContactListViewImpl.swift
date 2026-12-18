@@ -12,13 +12,13 @@ enum ContactListItemIDs {
 }
 
 final class ContactListViewImpl: RTCBaseView {
-    private static let itemTitleFontSize: CGFloat = 18
+    private static let itemTitleFontSize: CGFloat = 17
 
     private let onContactClick: (ContactInfo) -> Void
 
     private let onGroupClick: (GroupInfo) -> Void
 
-    private let config: ContactListConfigProtocol
+    private let config: ContactListConfig
 
     private let viewModel = ContactListViewModel()
 
@@ -34,6 +34,7 @@ final class ContactListViewImpl: RTCBaseView {
             self?.onContactClick(contact)
         }
         listView.itemTitleFontSize = Self.itemTitleFontSize
+        listView.sectionHeaderBackgroundColor = TUIChatKitTheme.colors.listColorDefault
         return listView
     }()
 
@@ -43,7 +44,7 @@ final class ContactListViewImpl: RTCBaseView {
 
     init(onContactClick: @escaping (ContactInfo) -> Void,
          onGroupClick: @escaping (GroupInfo) -> Void,
-         config: ContactListConfigProtocol = ChatContactListConfig()) {
+         config: ContactListConfig = ContactListConfig()) {
         self.onContactClick = onContactClick
         self.onGroupClick = onGroupClick
         self.config = config
@@ -64,14 +65,14 @@ final class ContactListViewImpl: RTCBaseView {
             make.top.leading.trailing.equalToSuperview()
         }
         listView.snp.makeConstraints { make in
-            if config.showSearchBar {
+            if config._showSearchBar {
                 make.top.equalTo(searchBar.snp.bottom)
             } else {
                 make.top.equalToSuperview()
             }
             make.leading.trailing.bottom.equalToSuperview()
         }
-        searchBar.isHidden = !config.showSearchBar
+        searchBar.isHidden = !config._showSearchBar
     }
 
     public override func bindInteraction() {
@@ -89,12 +90,12 @@ final class ContactListViewImpl: RTCBaseView {
     }
 
     public override func setupViewStyle() {
-        backgroundColor = TUIChatKitTheme.colors.bgColorOperate
+        backgroundColor = TUIChatKitTheme.colors.bgColorDefault
     }
 
     private func buildHeaderItems() -> [ContactCustomItem] {
         var defaults: [ContactCustomItem] = []
-        if config.showNewContacts {
+        if config._showNewContacts {
             defaults.append(ContactCustomItem(
                 ID: ContactListItemIDs.newContacts,
                 title: LocalizedChatString("ContactsNewFriends"),
@@ -103,7 +104,7 @@ final class ContactListViewImpl: RTCBaseView {
                 onClick: { [weak self] in self?.presentFriendApplications() }
             ))
         }
-        if config.showGroupApplications {
+        if config._showGroupApplications {
             defaults.append(ContactCustomItem(
                 ID: ContactListItemIDs.groupApplications,
                 title: LocalizedChatString("ContactsGroupApplications"),
@@ -112,7 +113,7 @@ final class ContactListViewImpl: RTCBaseView {
                 onClick: { [weak self] in self?.presentGroupApplications() }
             ))
         }
-        if config.showMyGroups {
+        if config._showMyGroups {
             defaults.append(ContactCustomItem(
                 ID: ContactListItemIDs.myGroups,
                 title: LocalizedChatString("ContactsGroupChats"),
@@ -120,7 +121,7 @@ final class ContactListViewImpl: RTCBaseView {
                 onClick: { [weak self] in self?.presentGroupList() }
             ))
         }
-        if config.showBlacklist {
+        if config._showBlacklist {
             defaults.append(ContactCustomItem(
                 ID: ContactListItemIDs.blacklist,
                 title: LocalizedChatString("ContactsBlackList"),
@@ -128,7 +129,7 @@ final class ContactListViewImpl: RTCBaseView {
                 onClick: { [weak self] in self?.presentBlackList() }
             ))
         }
-        guard let customizer = config.itemCustomizer else { return defaults }
+        guard let customizer = config._itemCustomizer else { return defaults }
         let editor = CustomEditor(items: defaults)
         customizer(editor)
         return editor.build()

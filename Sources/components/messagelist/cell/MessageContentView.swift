@@ -2,6 +2,10 @@ import Foundation
 import UIKit
 import AtomicXCore
 
+protocol MessageBubbleMaxWidthUpdatable: AnyObject {
+    func updateMaxBubbleWidth(_ maxWidth: CGFloat)
+}
+
 enum MessageContentViewFactory {
 
     static func makeContentView(for kind: MessageContentKind) -> MessageContentView {
@@ -20,6 +24,8 @@ enum MessageContentViewFactory {
             return MessageMergedContentView()
         case .call:
             return MessageCallContentView()
+        case .chatbot, .stream:
+            return MessageStreamingContentView()
         case .custom(let businessID):
             return MessageCellRegistry.shared.makeCustomContentView(for: businessID) ?? MessageFallbackContentView(kind: .unsupported)
         case .face, .unsupported:

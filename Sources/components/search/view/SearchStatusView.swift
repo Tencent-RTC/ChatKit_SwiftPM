@@ -2,8 +2,6 @@ import Foundation
 import UIKit
 import SnapKit
 
-public typealias SearchResultHandler = (Any) -> Void
-
 final class SearchStatusView: UIView {
     private static let horizontalMargin: CGFloat = CGFloat(SpacingScheme.normalSpacing)
 
@@ -123,13 +121,13 @@ final class SearchStatusView: UIView {
         emptyStack.alignment = .center
         emptyStack.spacing = Self.emptyStackSpacing
 
-        iconView.image = UIImage(systemName: "magnifyingglass")
-        iconView.tintColor = colors.textColorSecondary
+        iconView.image = AtomicXChatResources.image(named: "contact_search")
+        iconView.tintColor = colors.textColorDisable
         iconView.contentMode = .scaleAspectFit
 
         messageLabel.text = LocalizedChatString("SearchNoResultInConversation")
-        messageLabel.font = FontScheme.caption1Regular
-        messageLabel.textColor = colors.textColorSecondary
+        messageLabel.font = FontScheme.fontAction
+        messageLabel.textColor = colors.textColorTertiary
         messageLabel.textAlignment = .center
         messageLabel.numberOfLines = 0
     }

@@ -16,79 +16,47 @@ enum MessageActionIDs {
     static let reaction = "message.reaction"
 }
 
-public typealias MessageActionCustomizer = (CustomEditor<MessageActionMenuAction>) -> Void
-
-public struct MessageActionMenuAction: CustomItem {
-    public var ID: String = ""
-
-    public let iconName: String
-
-    public let systemIconFallback: String
-
-    public let label: String
-
-    public var isDangerous: Bool = false
-
-    public var isReactionEntry: Bool = false
-
-    public let handler: (MessageInfo, MessageActionStore) -> Void
-
-    public init(ID: String = "",
-                iconName: String,
-                systemIconFallback: String,
-                label: String,
-                isDangerous: Bool = false,
-                isReactionEntry: Bool = false,
-                handler: @escaping (MessageInfo, MessageActionStore) -> Void) {
-        self.ID = ID
-        self.iconName = iconName
-        self.systemIconFallback = systemIconFallback
-        self.label = label
-        self.isDangerous = isDangerous
-        self.isReactionEntry = isReactionEntry
-        self.handler = handler
-    }
-}
-
 enum MessageActionMenuProvider {
 
     private static let revokeTimeLimit: TimeInterval = 2 * 60
 
     static func visibleActions(
         for message: MessageInfo,
-        config: MessageListConfigProtocol & MessageActionConfigProtocol,
-        auxiliaryHiddenIDs: Set<String> = []
+        config: ChatMessageListConfig,
+        conversationID: String,
+        auxiliaryHiddenIDs: Set<String> = [],
+        source: AnyObject? = nil
     ) -> [MessageActionMenuAction] {
         var actions: [MessageActionMenuAction] = []
 
-        if config.isSupportCopy, canCopy(message) {
+        if config._isSupportCopy, canCopy(message) {
             actions.append(copyAction())
         }
-        if config.isSupportForward, canForward(message) {
-            actions.append(forwardAction())
+        if config._isSupportForward, canForward(message) {
+            actions.append(forwardAction(source: source))
         }
         if canQuote(message, config: config) {
-            actions.append(quoteAction())
+            actions.append(quoteAction(conversationID: conversationID))
         }
-        if config.isSupportMultiSelect {
-            actions.append(multiSelectAction())
+        if config._isSupportMultiSelect {
+            actions.append(multiSelectAction(source: source))
         }
-        if config.isSupportDelete {
-            actions.append(deleteAction())
+        if config._isSupportDelete {
+            actions.append(deleteAction(source: source))
         }
-        if config.isSupportRecall, canRecall(message) {
+        if config._isSupportRecall, canRecall(message) {
             actions.append(recallAction())
         }
-        if config.isSupportConvertToText, canConvertToText(message, auxiliaryHiddenIDs: auxiliaryHiddenIDs) {
-            actions.append(convertToTextAction())
+        if config._isSupportConvertToText, canConvertToText(message, auxiliaryHiddenIDs: auxiliaryHiddenIDs) {
+            actions.append(convertToTextAction(source: source))
         }
-        if config.isSupportTranslate, canTranslate(message, auxiliaryHiddenIDs: auxiliaryHiddenIDs) {
-            actions.append(translateAction())
+        if config._isSupportTranslate, canTranslate(message, auxiliaryHiddenIDs: auxiliaryHiddenIDs) {
+            actions.append(translateAction(source: source))
         }
-        if config.isSupportListenFromHere {
-            actions.append(listenFromHereAction())
+        if config._isSupportListenFromHere, !isQuickMeetingCard(message) {
+            actions.append(listenFromHereAction(source: source))
         }
-        if let customizer = config.actionCustomizer {
+        if let customizer = config._actionCustomizer {
             let editor = CustomEditor(items: actions)
             customizer(editor)
             return editor.build()
@@ -98,14 +66,21 @@ enum MessageActionMenuProvider {
 
     // MARK: - shouldShow 判定（对齐声明式各 ButtonConfig.shouldShow）
 
+    private static func isQuickMeetingCard(_ message: MessageInfo) -> Bool {
+        guard case .custom(let payload) = message.messagePayload,
+              let data = payload.customData.data(using: .utf8) else { return false }
+        let businessID = ChatUtil.jsonData2Dictionary(jsonData: data)?["businessID"] as? String
+        return businessID == ChatMeetingMessage.invitationID
+    }
+
     private static func canCopy(_ message: MessageInfo) -> Bool {
         return message.messageType == .text && message.status != .violation
     }
 
     private static func canQuote(_ message: MessageInfo,
-                                 config: MessageListConfigProtocol) -> Bool {
+                                 config: ChatMessageListConfig) -> Bool {
 
-        return config.isSupportQuote && message.status == .sendSuccess
+        return config._isSupportQuote && message.status == .sendSuccess
     }
 
     private static func canForward(_ message: MessageInfo) -> Bool {
@@ -160,7 +135,7 @@ enum MessageActionMenuProvider {
         }
     }
 
-    private static func quoteAction() -> MessageActionMenuAction {
+    private static func quoteAction(conversationID: String) -> MessageActionMenuAction {
         MessageActionMenuAction(
             ID: MessageActionIDs.quote,
             iconName: "message_quote",
@@ -170,51 +145,51 @@ enum MessageActionMenuProvider {
             NotificationCenter.default.post(
                 name: NSNotification.Name("quoteMessageNotification"),
                 object: nil,
-                userInfo: ["message": message]
+                userInfo: ["message": message, "conversationID": conversationID]
             )
         }
     }
 
-    private static func forwardAction() -> MessageActionMenuAction {
+    private static func forwardAction(source: AnyObject?) -> MessageActionMenuAction {
         MessageActionMenuAction(
             ID: MessageActionIDs.forward,
             iconName: "message_forward",
             systemIconFallback: "arrowshape.turn.up.right",
             label: LocalizedChatString("Forward")
-        ) { message, _ in
+        ) { [weak source] message, _ in
             NotificationCenter.default.post(
                 name: NSNotification.Name("showForwardTargetSelector"),
-                object: nil,
+                object: source,
                 userInfo: ["messages": [message]]
             )
         }
     }
 
-    private static func convertToTextAction() -> MessageActionMenuAction {
+    private static func convertToTextAction(source: AnyObject?) -> MessageActionMenuAction {
         MessageActionMenuAction(
             ID: MessageActionIDs.convertToText,
             iconName: "message_convert",
             systemIconFallback: "text.bubble",
             label: LocalizedChatString("ConvertToText")
-        ) { message, _ in
+        ) { [weak source] message, _ in
             NotificationCenter.default.post(
                 name: NSNotification.Name("convertVoiceToText"),
-                object: nil,
+                object: source,
                 userInfo: ["message": message]
             )
         }
     }
 
-    private static func translateAction() -> MessageActionMenuAction {
+    private static func translateAction(source: AnyObject?) -> MessageActionMenuAction {
         MessageActionMenuAction(
             ID: MessageActionIDs.translate,
             iconName: "message_translate",
             systemIconFallback: "character.bubble",
             label: LocalizedChatString("Translate")
-        ) { message, _ in
+        ) { [weak source] message, _ in
             NotificationCenter.default.post(
                 name: NSNotification.Name("translateTextMessage"),
-                object: nil,
+                object: source,
                 userInfo: ["message": message]
             )
         }
@@ -231,47 +206,47 @@ enum MessageActionMenuProvider {
         }
     }
 
-    private static func multiSelectAction() -> MessageActionMenuAction {
+    private static func multiSelectAction(source: AnyObject?) -> MessageActionMenuAction {
         MessageActionMenuAction(
             ID: MessageActionIDs.multiSelect,
             iconName: "message_multiselect",
             systemIconFallback: "checkmark.circle",
             label: LocalizedChatString("MultiSelect")
-        ) { message, _ in
+        ) { [weak source] message, _ in
             NotificationCenter.default.post(
                 name: NSNotification.Name("enterMultiSelectMode"),
-                object: nil,
+                object: source,
                 userInfo: ["initialMessage": message]
             )
         }
     }
 
-    private static func listenFromHereAction() -> MessageActionMenuAction {
+    private static func listenFromHereAction(source: AnyObject?) -> MessageActionMenuAction {
         MessageActionMenuAction(
             ID: MessageActionIDs.listenFromHere,
             iconName: "message_listen_from_here",
             systemIconFallback: "speaker.wave.2",
             label: LocalizedChatString("VoiceListenFromHere")
-        ) { message, _ in
+        ) { [weak source] message, _ in
             NotificationCenter.default.post(
                 name: NSNotification.Name("listenFromHereNotification"),
-                object: nil,
+                object: source,
                 userInfo: ["message": message]
             )
         }
     }
 
-    private static func deleteAction() -> MessageActionMenuAction {
+    private static func deleteAction(source: AnyObject?) -> MessageActionMenuAction {
         MessageActionMenuAction(
             ID: MessageActionIDs.delete,
             iconName: "message_delete",
             systemIconFallback: "trash",
             label: LocalizedChatString("Delete"),
             isDangerous: true
-        ) { message, _ in
+        ) { [weak source] message, _ in
             NotificationCenter.default.post(
                 name: NSNotification.Name("deleteMessageNotification"),
-                object: nil,
+                object: source,
                 userInfo: ["message": message]
             )
         }

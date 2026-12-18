@@ -9,37 +9,35 @@ protocol MessageInputMorePanelDelegate: AnyObject {
     func morePanelDidSelectFile()
     func morePanelDidSelectVideoCall()
     func morePanelDidSelectAudioCall()
+    func morePanelMeetingPresenter() -> UIViewController?
 }
 
 final class MessageInputMorePanel: UIView {
     weak var delegate: MessageInputMorePanelDelegate?
 
-    /// Called after a tap cleared an item's red dot, so the owner can refresh the
-    /// more button's own dot.
-    var onRedDotDismissed: (() -> Void)?
 
-    var hasVisibleRedDot: Bool {
-        return actions.contains { $0.showRedDot && !dismissedRedDotIDs.contains($0.ID) }
-    }
 
     var bottomSafeAreaInset: CGFloat = 0 {
         didSet {
             guard bottomSafeAreaInset != oldValue else { return }
-            collectionBottomConstraint?.update(inset: Self.panelPadding + bottomSafeAreaInset)
+            collectionBottomConstraint?.update(inset: Self.panelVerticalPadding + bottomSafeAreaInset)
         }
     }
 
-    private let config: MessageInputConfigProtocol
+    private let config: ChatMessageInputConfig
 
     fileprivate static let columns = 4
 
-    fileprivate static let iconSize: CGFloat = 56
+    fileprivate static let rowsPerPage = 2
 
-    fileprivate static let iconTileCornerRadius: CGFloat = CGFloat(RadiusScheme.alertRadius)
+    fileprivate static var pageSize: Int { columns * rowsPerPage }
+
+    fileprivate static let iconSize = MetricsScheme.morePanelItemSize
+
+    fileprivate static let iconTileCornerRadius = MetricsScheme.morePanelItemRadius
 
     fileprivate static let iconGlyphSize: CGFloat = 28
 
-    fileprivate static let redDotSize: CGFloat = 8
 
     fileprivate static let titleTopSpacing: CGFloat = CGFloat(SpacingScheme.iconTextSpacing)
 
@@ -47,25 +45,30 @@ final class MessageInputMorePanel: UIView {
 
     fileprivate static let itemVerticalSpacing: CGFloat = CGFloat(SpacingScheme.smallSpacing)
 
-    fileprivate static let panelPadding: CGFloat = CGFloat(SpacingScheme.bubbleSpacing)
+    fileprivate static let panelHorizontalPadding: CGFloat = CGFloat(SpacingScheme.bubbleSpacing)
+
+    fileprivate static let panelVerticalPadding: CGFloat = CGFloat(SpacingScheme.smallSpacing)
+
+    fileprivate static let pageControlHeight: CGFloat = CGFloat(SpacingScheme.bubbleSpacing)
 
     private let collectionView: UICollectionView
+
+    private let pageControl = UIPageControl()
 
     private var collectionBottomConstraint: Constraint?
 
     private var actions: [MessageInputMenuAction] = []
 
-    private var dismissedRedDotIDs: Set<String> = []
 
-    init(config: MessageInputConfigProtocol) {
+    init(config: ChatMessageInputConfig, conversationID: String) {
         self.config = config
-        let layout = UICollectionViewFlowLayout()
-        layout.scrollDirection = .vertical
-        layout.minimumInteritemSpacing = 0
-        layout.minimumLineSpacing = Self.itemVerticalSpacing * 2
+        let layout = MorePanelPagedGridLayout(columns: Self.columns, rows: Self.rowsPerPage)
+        layout.rowSpacing = Self.itemVerticalSpacing * 2
+        let size = MessageInputAppearanceApplier.dimension(config._appearance?.morePanel?.itemSize, fallback: Self.iconSize)
+        layout.itemHeight = size + Self.titleTopSpacing + Self.titleAreaHeight + Self.itemVerticalSpacing
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
-        setupActions()
+        setupActions(conversationID: conversationID)
         setupView()
     }
 
@@ -73,52 +76,64 @@ final class MessageInputMorePanel: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private func setupActions() {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        MessageInputAppearanceApplier.update(self)
+        updateCurrentPage()
+    }
+
+    private func setupActions(conversationID: String) {
         var defaults: [MessageInputMenuAction] = [
             MessageInputMenuAction(
-                ID: MessageInputActionIDs.album,
+                ID: MessageInputDefaultActionIDs.album,
                 title: LocalizedChatString("MorePhoto"),
                 iconName: "more_picture",
                 onClick: { [weak self] in self?.delegate?.morePanelDidSelectAlbum() }
             )
         ]
-        if config.isShowPhotoTaker {
+        if config._isShowPhotoTaker {
             defaults.append(MessageInputMenuAction(
-                ID: MessageInputActionIDs.takePhoto,
+                ID: MessageInputDefaultActionIDs.takePhoto,
                 title: LocalizedChatString("MoreCamera"),
                 iconName: "more_camera",
                 onClick: { [weak self] in self?.delegate?.morePanelDidSelectCamera() }
             ))
             defaults.append(MessageInputMenuAction(
-                ID: MessageInputActionIDs.recordVideo,
+                ID: MessageInputDefaultActionIDs.recordVideo,
                 title: LocalizedChatString("MoreVideo"),
                 iconName: "more_video",
                 onClick: { [weak self] in self?.delegate?.morePanelDidSelectVideo() }
             ))
         }
         defaults.append(MessageInputMenuAction(
-            ID: MessageInputActionIDs.file,
+            ID: MessageInputDefaultActionIDs.file,
             title: LocalizedChatString("MoreFile"),
             iconName: "more_file",
             onClick: { [weak self] in self?.delegate?.morePanelDidSelectFile() }
         ))
-        if config.isShowVideoCall {
+        if config._isShowVideoCall {
             defaults.append(MessageInputMenuAction(
-                ID: MessageInputActionIDs.videoCall,
+                ID: MessageInputDefaultActionIDs.videoCall,
                 title: LocalizedChatString("MoreVideoCall"),
                 iconName: "more_video_call",
                 onClick: { [weak self] in self?.delegate?.morePanelDidSelectVideoCall() }
             ))
         }
-        if config.isShowAudioCall {
+        if config._isShowAudioCall {
             defaults.append(MessageInputMenuAction(
-                ID: MessageInputActionIDs.audioCall,
+                ID: MessageInputDefaultActionIDs.audioCall,
                 title: LocalizedChatString("MoreVoiceCall"),
                 iconName: "more_voice_call",
                 onClick: { [weak self] in self?.delegate?.morePanelDidSelectAudioCall() }
             ))
         }
-        if let customizer = config.actionCustomizer {
+        if config._isShowMeeting {
+            let meetingAction = ChatRoomIntegration.quickMeetingAction(conversationID: conversationID) { [weak self] in
+                self?.delegate?.morePanelMeetingPresenter()
+            }
+            if let meetingAction { defaults.append(meetingAction) }
+        }
+        if let customizer = config._actionCustomizer {
             let editor = CustomEditor(items: defaults)
             customizer(editor)
             actions = editor.build()
@@ -128,18 +143,49 @@ final class MessageInputMorePanel: UIView {
     }
 
     private func setupView() {
-        backgroundColor = TUIChatKitTheme.colors.bgColorOperate
+        MessageInputAppearanceApplier.apply(fill: config._appearance?.morePanel?.fill, to: self,
+            defaultColor: TUIChatKitTheme.colors.bgColorBottomBar)
         collectionView.backgroundColor = .clear
-        collectionView.isScrollEnabled = false
+        LanguageHelper.applyLayoutDirection(to: collectionView)
+        collectionView.isPagingEnabled = true
+        collectionView.showsHorizontalScrollIndicator = false
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(MorePanelCell.self, forCellWithReuseIdentifier: MorePanelCell.reuseID)
         addSubview(collectionView)
         collectionView.snp.makeConstraints { make in
-            make.top.leading.trailing.equalToSuperview().inset(Self.panelPadding)
+            make.top.equalToSuperview().inset(Self.panelVerticalPadding)
+            make.leading.trailing.equalToSuperview().inset(Self.panelHorizontalPadding)
             collectionBottomConstraint = make.bottom.equalToSuperview()
-                .inset(Self.panelPadding).constraint
+                .inset(Self.panelVerticalPadding).constraint
         }
+        let colors = TUIChatKitTheme.colors
+        pageControl.isUserInteractionEnabled = false
+        pageControl.hidesForSinglePage = true
+        pageControl.pageIndicatorTintColor = colors.textColorDisable
+        pageControl.currentPageIndicatorTintColor = colors.textColorPrimary
+        pageControl.numberOfPages = pageCount
+        pageControl.currentPage = 0
+        addSubview(pageControl)
+        pageControl.snp.makeConstraints { make in
+            // Straddles the grid's bottom edge: the last row's trailing item spacing
+            // plus the bottom padding leave room for the dots.
+            make.centerY.equalTo(collectionView.snp.bottom)
+            make.centerX.equalToSuperview()
+            make.height.equalTo(Self.pageControlHeight)
+        }
+    }
+
+    private var pageCount: Int {
+        return max(1, (actions.count + Self.pageSize - 1) / Self.pageSize)
+    }
+
+    fileprivate func updateCurrentPage() {
+        let width = collectionView.bounds.width
+        guard width > 0 else { return }
+        let rawPage = Int((collectionView.contentOffset.x + width / 2) / width)
+        let page = collectionView.effectiveUserInterfaceLayoutDirection == .rightToLeft ? pageCount - 1 - rawPage : rawPage
+        pageControl.currentPage = min(max(page, 0), pageCount - 1)
     }
 }
 
@@ -162,7 +208,8 @@ extension MessageInputMorePanel: UICollectionViewDataSource {
         cell.configure(
             icon: item.icon ?? AtomicXChatResources.image(named: item.iconName),
             title: item.title,
-            showRedDot: item.showRedDot && !dismissedRedDotIDs.contains(item.ID)
+            appearance: config._appearance?.morePanel,
+            index: indexPath.item
         )
         return cell
     }
@@ -172,29 +219,92 @@ extension MessageInputMorePanel: UICollectionViewDataSource {
 
 extension MessageInputMorePanel: UICollectionViewDelegate {
 
+    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        actions.indices.contains(indexPath.item)
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard actions.indices.contains(indexPath.item) else { return }
         let action = actions[indexPath.item]
-        if action.showRedDot, dismissedRedDotIDs.insert(action.ID).inserted {
-            collectionView.reloadItems(at: [indexPath])
-            onRedDotDismissed?()
-        }
         action.onClick()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateCurrentPage()
     }
 }
 
-// MARK: - UICollectionViewDelegateFlowLayout
+private final class MorePanelPagedGridLayout: UICollectionViewLayout {
+    var itemHeight: CGFloat = 0
 
-extension MessageInputMorePanel: UICollectionViewDelegateFlowLayout {
+    var rowSpacing: CGFloat = 0
 
-    func collectionView(
-        _ collectionView: UICollectionView,
-        layout collectionViewLayout: UICollectionViewLayout,
-        sizeForItemAt indexPath: IndexPath
-    ) -> CGSize {
-        let availableWidth = collectionView.bounds.width
-        let itemWidth = floor(availableWidth / CGFloat(Self.columns))
-        let itemHeight = Self.iconSize + Self.titleTopSpacing + Self.titleAreaHeight + Self.itemVerticalSpacing
-        return CGSize(width: itemWidth, height: itemHeight)
+    private let columns: Int
+
+    private let rows: Int
+
+    private var cachedAttributes: [UICollectionViewLayoutAttributes] = []
+
+    private var contentWidth: CGFloat = 0
+
+    init(columns: Int, rows: Int) {
+        self.columns = columns
+        self.rows = rows
+        super.init()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var flipsHorizontallyInOppositeLayoutDirection: Bool {
+        return true
+    }
+
+    override var collectionViewContentSize: CGSize {
+        return CGSize(width: contentWidth, height: collectionView?.bounds.height ?? 0)
+    }
+
+    override func prepare() {
+        super.prepare()
+        cachedAttributes = []
+        contentWidth = 0
+        guard let collectionView, collectionView.numberOfSections > 0 else { return }
+        let pageWidth = collectionView.bounds.width
+        let count = collectionView.numberOfItems(inSection: 0)
+        guard pageWidth > 0, count > 0 else { return }
+        let pageSize = columns * rows
+        let pageCount = (count + pageSize - 1) / pageSize
+        contentWidth = pageWidth * CGFloat(pageCount)
+        let itemWidth = floor(pageWidth / CGFloat(columns))
+        let columnGap = columns > 1 ? max(pageWidth - itemWidth * CGFloat(columns), 0) / CGFloat(columns - 1) : 0
+        for index in 0..<count {
+            let page = index / pageSize
+            let slot = index % pageSize
+            let column = slot % columns
+            let row = slot / columns
+            let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
+            attributes.frame = CGRect(
+                x: CGFloat(page) * pageWidth + CGFloat(column) * (itemWidth + columnGap),
+                y: CGFloat(row) * (itemHeight + rowSpacing),
+                width: itemWidth,
+                height: itemHeight
+            )
+            cachedAttributes.append(attributes)
+        }
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        return cachedAttributes.filter { $0.frame.intersects(rect) }
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard cachedAttributes.indices.contains(indexPath.item) else { return nil }
+        return cachedAttributes[indexPath.item]
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        return newBounds.size != collectionView?.bounds.size
     }
 }
 
@@ -202,17 +312,16 @@ extension MessageInputMorePanel: UICollectionViewDelegateFlowLayout {
 
 private final class MorePanelCell: UICollectionViewCell {
     static let reuseID = "MorePanelCell"
-
     private let iconTileView = UIView()
 
     private let iconImageView = UIImageView()
 
     private let titleLabel = UILabel()
 
-    private let redDotView = UIView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        LanguageHelper.applyLayoutDirection(to: self)
         setupCell()
     }
 
@@ -220,16 +329,38 @@ private final class MorePanelCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(icon: UIImage?, title: String, showRedDot: Bool) {
+    func configure(icon: UIImage?, title: String, appearance: MessageInputMorePanelAppearance?, index: Int) {
+        let colors = TUIChatKitTheme.colors
         iconImageView.image = icon
+        iconImageView.tintColor = appearance?.itemIconTint ?? colors.textColorPrimary
         titleLabel.text = title
-        redDotView.isHidden = !showRedDot
+        isAccessibilityElement = true
+        accessibilityLabel = title
+        accessibilityTraits = [.button]
+        titleLabel.textColor = appearance?.itemTitleColor ?? colors.textColorSecondary
+        titleLabel.font = UIFont.systemFont(ofSize: MessageInputAppearanceApplier.dimension(
+            appearance?.itemTitleSize, fallback: FontScheme.fontCaption.pointSize))
+        let size = MessageInputAppearanceApplier.dimension(appearance?.itemSize, fallback: MessageInputMorePanel.iconSize)
+        let iconSize = MessageInputAppearanceApplier.dimension(appearance?.itemIconSize, fallback: MessageInputMorePanel.iconGlyphSize)
+        iconTileView.snp.updateConstraints { make in make.width.height.equalTo(size) }
+        iconImageView.snp.updateConstraints { make in make.width.height.equalTo(min(iconSize, size)) }
+        iconTileView.layer.cornerRadius = MessageInputAppearanceApplier.cornerRadius(
+            appearance?.itemCornerRadius, fallback: MessageInputMorePanel.iconTileCornerRadius,
+            size: CGSize(width: size, height: size))
+        let fills = appearance?.itemFills ?? []
+        let fill = fills.isEmpty ? nil : fills[index % fills.count]
+        MessageInputAppearanceApplier.apply(fill: fill, to: iconTileView, defaultColor: colors.bgColorBubbleReciprocal)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        MessageInputAppearanceApplier.update(iconTileView)
     }
 
     private func setupCell() {
         let colors = TUIChatKitTheme.colors
 
-        iconTileView.backgroundColor = colors.bgColorInput
+        iconTileView.backgroundColor = colors.bgColorBubbleReciprocal
         iconTileView.layer.cornerRadius = MessageInputMorePanel.iconTileCornerRadius
         iconTileView.layer.masksToBounds = true
         contentView.addSubview(iconTileView)
@@ -238,20 +369,13 @@ private final class MorePanelCell: UICollectionViewCell {
         iconImageView.tintColor = colors.textColorPrimary
         iconTileView.addSubview(iconImageView)
 
-        titleLabel.font = FontScheme.caption3Regular
+        titleLabel.font = FontScheme.fontCaption
         titleLabel.textColor = colors.textColorSecondary
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byWordWrapping
         contentView.addSubview(titleLabel)
 
-        // Sits on contentView rather than inside the tile, whose masksToBounds
-        // would clip it.
-        redDotView.backgroundColor = colors.textColorError
-        redDotView.layer.cornerRadius = MessageInputMorePanel.redDotSize / 2
-        redDotView.isUserInteractionEnabled = false
-        redDotView.isHidden = true
-        contentView.addSubview(redDotView)
 
         iconTileView.snp.makeConstraints { make in
             make.top.equalToSuperview()
@@ -259,11 +383,6 @@ private final class MorePanelCell: UICollectionViewCell {
             make.width.height.equalTo(MessageInputMorePanel.iconSize)
         }
 
-        redDotView.snp.makeConstraints { make in
-            make.top.equalTo(iconTileView.snp.top)
-            make.trailing.equalTo(iconTileView.snp.trailing)
-            make.width.height.equalTo(MessageInputMorePanel.redDotSize)
-        }
 
         iconImageView.snp.makeConstraints { make in
             make.center.equalToSuperview()
