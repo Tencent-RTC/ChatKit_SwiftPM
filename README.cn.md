@@ -4,7 +4,7 @@
 
 TUIChatKit 是腾讯云基于 AtomicXCore 和即时通信 IM 构建的 iOS 聊天 UI 组件库，提供会话列表、通讯录、单聊与群聊等 UIKit 页面，可通过 Swift Package Manager（SwiftPM）集成到已有应用。
 
-本仓库仅对外提供 `TUIChatKit` product。**9.1.7827** 取自 TUIKit_iOS 发布提交 `005444c8e018082de4ffe207526c83edd7725e8a` 中的 `chat/uikit` 目录，源码与资源原样复制，仅调整 SwiftPM 目录和清单路径。
+本仓库仅对外提供 `TUIChatKit` product。**9.1.7828** 取自 TUIKit_iOS 发布提交 `59fa227e76a73ab3e2f3d129252d5af1e3aeaa39` 中的 `chat/uikit` 目录，源码与资源原样复制，仅调整 SwiftPM 目录和清单路径。
 
 ## 功能
 
@@ -32,7 +32,7 @@ TUIChatKit 是腾讯云基于 AtomicXCore 和即时通信 IM 构建的 iOS 聊�
 
 1. 选择 **File → Add Package Dependencies**。
 2. 输入 `https://github.com/Tencent-RTC/ChatKit_SwiftPM.git`。
-3. 如需复现本次发布，选择 **Exact Version**，填写 `9.1.7827`；后续升级可按需设置版本范围。
+3. 如需复现本次发布，选择 **Exact Version**，填写 `9.1.7828`；后续升级可按需设置版本范围。
 4. 将 **TUIChatKit** product 添加到应用 target。
 
 `AlbumPicker`、`AlbumPickerCore` 是内部二进制 target，不单独作为 product 提供。SwiftPM 会自动下载并嵌入对应 XCFramework 和资源，无需手动拷贝。不要在同一个 target 中通过 CocoaPods 再次引入这些依赖，以免产生重复链接或模块冲突。
@@ -45,7 +45,7 @@ TUIChatKit 是腾讯云基于 AtomicXCore 和即时通信 IM 构建的 iOS 聊�
 dependencies: [
     .package(
         url: "https://github.com/Tencent-RTC/ChatKit_SwiftPM.git",
-        exact: "9.1.7827"
+        exact: "9.1.7828"
     )
 ],
 targets: [
@@ -204,7 +204,7 @@ ChatKit_SwiftPM/
 | Chat_SDK_SwiftPM | `9.1.7834..<10.0.0` (`TXIMSDK_Plus_iOS_XCFramework`) |
 | Kingfisher | `7.12.0` (exact) |
 | SnapKit | `>= 5.7.1`，`< 6.0.0` |
-| AlbumPicker / AlbumPickerCore | `1.0.8` 二进制制品 |
+| AlbumPicker / AlbumPickerCore | `1.0.0.81` 二进制制品 |
 | tui-cmark-gfm | `0.29.17` 二进制制品 |
 | TXLiteAVSDK_VoiceAI_iOS | `13.6.0.255` 二进制制品 |
 

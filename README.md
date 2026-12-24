@@ -4,7 +4,7 @@ English | [简体中文](README.cn.md)
 
 TUIChatKit is Tencent Cloud's ready-to-use iOS chat UI library built on AtomicXCore and Tencent Cloud Chat. It provides UIKit pages for conversations, contacts, one-to-one chats, and group chats. Add it to an existing application through Swift Package Manager (SwiftPM).
 
-This repository distributes the `TUIChatKit` product. Version **9.1.7827** is packaged from the `chat/uikit` directory of the TUIKit_iOS release commit `005444c8e018082de4ffe207526c83edd7725e8a`. The UIKit source and resources are unchanged; this repository adjusts only the SwiftPM layout and manifest paths.
+This repository distributes the `TUIChatKit` product. Version **9.1.7828** is packaged from the `chat/uikit` directory of the TUIKit_iOS release commit `59fa227e76a73ab3e2f3d129252d5af1e3aeaa39`. The UIKit source and resources are unchanged; this repository adjusts only the SwiftPM layout and manifest paths.
 
 ## Features
 
@@ -32,7 +32,7 @@ Voice/video call UI is not part of this product. Integrate a calling component s
 
 1. Select **File → Add Package Dependencies**.
 2. Enter `https://github.com/Tencent-RTC/ChatKit_SwiftPM.git`.
-3. Select **Exact Version** and enter `9.1.7827` to reproduce this release. Use an appropriate version range for future updates.
+3. Select **Exact Version** and enter `9.1.7828` to reproduce this release. Use an appropriate version range for future updates.
 4. Add the **TUIChatKit** product to your application target.
 
 `AlbumPicker` and `AlbumPickerCore` are internal binary targets, not separately exposed products. SwiftPM automatically downloads and embeds their XCFrameworks and resources. Do not add duplicate CocoaPods copies of these dependencies to the same target.
@@ -45,7 +45,7 @@ Add the following dependency and product reference to your package:
 dependencies: [
     .package(
         url: "https://github.com/Tencent-RTC/ChatKit_SwiftPM.git",
-        exact: "9.1.7827"
+        exact: "9.1.7828"
     )
 ],
 targets: [
@@ -204,7 +204,7 @@ ChatKit_SwiftPM/
 | Chat_SDK_SwiftPM | `9.1.7834..<10.0.0` (`TXIMSDK_Plus_iOS_XCFramework`) |
 | Kingfisher | `7.12.0` (exact) |
 | SnapKit | `>= 5.7.1`, `< 6.0.0` |
-| AlbumPicker / AlbumPickerCore | `1.0.8` binary artifacts |
+| AlbumPicker / AlbumPickerCore | `1.0.0.81` binary artifacts |
 | tui-cmark-gfm | `0.29.17` binary artifact |
 | TXLiteAVSDK_VoiceAI_iOS | `13.6.0.255` binary artifact |
 
